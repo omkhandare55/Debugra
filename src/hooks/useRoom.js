@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   doc,
   setDoc,
@@ -8,13 +8,25 @@ import {
   getDoc,
   runTransaction,
   deleteDoc,
-  collection,
 } from 'firebase/firestore';
 import { db, auth } from '../services/firebase';
 import toast from 'react-hot-toast';
 import { io } from 'socket.io-client';
 
 const ROOM_AUTH_PREFIX = 'debugra_roomAuth_';
+
+async function getAuthHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  if (auth.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+    try {
+      const token = await auth.currentUser.getIdToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch {
+      // Proceed without token if unavailable
+    }
+  }
+  return headers;
+}
 
 async function verifyRoomPassword(roomId, password) {
   const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
@@ -114,74 +126,118 @@ export function useRoom({
 
   const [socket, setSocket] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
+  const lastRemoteStateRef = useRef({ code: null, language: null, stdin: null });
+  const roomLoadedRef = useRef(false);
 
   // ─── Socket.io Connection ──────────────────────────────────────────────────
   useEffect(() => {
     if (!roomId || !user) {
-      if (socket) {
-        socket.disconnect();
-        setSocket(null);
-      }
+      setSocket(null);
       setIsConnected(false);
       return;
     }
 
-    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-    const newSocket = io(apiUrl, {
-      transports: ['websocket'],
-    });
+    let cancelled = false;
+    let activeSocket = null;
 
-    setSocket(newSocket);
+    const connectSocket = async () => {
+      const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+      let token = '';
+      if (auth.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+        try {
+          token = await auth.currentUser.getIdToken();
+        } catch {
+          // Allow fallback when unauthenticated in local mock mode
+        }
+      }
 
-    newSocket.on('connect', () => {
-      setIsConnected(true);
-      newSocket.emit('join-room', {
-        roomId,
-        user: {
-          uid: user.uid,
-          displayName: user.displayName || user.email?.split('@')[0] || 'Guest',
-          email: user.email,
-        },
-        role: myRole,
+      if (cancelled) return;
+
+      const newSocket = io(apiUrl, {
+        transports: ['websocket'],
+        auth: token ? { token } : undefined,
       });
-    });
+      activeSocket = newSocket;
+      setSocket(newSocket);
 
-    newSocket.on('disconnect', () => {
-      setIsConnected(false);
-    });
+      newSocket.on('connect', () => {
+        setIsConnected(true);
+        newSocket.emit('join-room', {
+          roomId,
+          user: {
+            uid: user.uid,
+            displayName: user.displayName || user.email?.split('@')[0] || 'Guest',
+            email: user.email,
+          },
+          role: myRole,
+        });
+      });
 
-    newSocket.on('room-state', ({ code: rCode, language: rLang, stdin: rStdin, activeUsers: rUsers }) => {
-      if (rCode !== undefined) setCode(rCode);
-      if (rLang) setLanguage(rLang);
-      if (rStdin !== undefined) setStdinValue(rStdin);
-      setActiveUsers(rUsers);
-    });
+      newSocket.on('disconnect', () => {
+        setIsConnected(false);
+      });
 
-    newSocket.on('presence-update', (users) => {
-      setActiveUsers(users);
-    });
+      newSocket.on('room-error', ({ error }) => {
+        if (error) toast.error(error);
+      });
 
-    newSocket.on('code-update', ({ code: rCode, language: rLang }) => {
-      if (rCode !== undefined) setCode(rCode);
-      if (rLang) setLanguage(rLang);
-    });
+      newSocket.on('room-state', ({ code: rCode, language: rLang, stdin: rStdin, activeUsers: rUsers }) => {
+        if (rCode !== undefined) {
+          lastRemoteStateRef.current.code = rCode;
+          setCode(rCode);
+        }
+        if (rLang) {
+          lastRemoteStateRef.current.language = rLang;
+          setLanguage(rLang);
+        }
+        if (rStdin !== undefined) {
+          lastRemoteStateRef.current.stdin = rStdin;
+          setStdinValue(rStdin);
+        }
+        if (Array.isArray(rUsers)) setActiveUsers(rUsers);
+      });
 
-    newSocket.on('stdin-update', ({ stdin: rStdin }) => {
-      if (rStdin !== undefined) setStdinValue(rStdin);
-    });
+      newSocket.on('presence-update', (users) => {
+        setActiveUsers(users);
+      });
 
-    newSocket.on('cursor-move', ({ userId, line, col }) => {
-      setRemoteCursors((prev) => ({
-        ...prev,
-        [userId]: { uid: userId, line, col },
-      }));
-    });
+      newSocket.on('code-update', ({ code: rCode, language: rLang }) => {
+        if (rCode !== undefined) {
+          lastRemoteStateRef.current.code = rCode;
+          setCode(rCode);
+        }
+        if (rLang) {
+          lastRemoteStateRef.current.language = rLang;
+          setLanguage(rLang);
+        }
+      });
+
+      newSocket.on('stdin-update', ({ stdin: rStdin }) => {
+        if (rStdin !== undefined) {
+          lastRemoteStateRef.current.stdin = rStdin;
+          setStdinValue(rStdin);
+        }
+      });
+
+      newSocket.on('cursor-move', ({ userId, line, col }) => {
+        setRemoteCursors((prev) => ({
+          ...prev,
+          [userId]: { uid: userId, line, col },
+        }));
+      });
+    };
+
+    connectSocket();
 
     return () => {
-      newSocket.disconnect();
+      cancelled = true;
+      if (activeSocket) {
+        activeSocket.disconnect();
+      }
       setSocket(null);
       setIsConnected(false);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId, user]);
 
   // ─── Sync local cursor to Socket.io ──────────────────────────────────────────
@@ -198,13 +254,28 @@ export function useRoom({
     return () => clearTimeout(timer);
   }, [roomId, user, isEditor, cursorPos, socket, isConnected]);
 
-  // ─── Live sync from Firestore (Roles & Config Only) ──────────────────────────
+  // ─── Live sync from Firestore (Roles, Config & Deletion) ─────────────────────
   useEffect(() => {
-    if (!roomId) return;
+    if (!roomId) {
+      roomLoadedRef.current = false;
+      return;
+    }
+    roomLoadedRef.current = false;
     const unsub = onSnapshot(
       doc(db, 'rooms', roomId),
       (snap) => {
-        if (!snap.exists()) return;
+        if (!snap.exists()) {
+          if (roomLoadedRef.current) {
+            toast.error('The room was ended by the host.');
+            localStorage.removeItem('debugra_roomId');
+            setRoomId(null);
+            setRoomData(null);
+            setActiveUsers([]);
+            setRemoteCursors({});
+          }
+          return;
+        }
+        roomLoadedRef.current = true;
         const data = snap.data();
         setRoomData(data);
       },
@@ -215,20 +286,36 @@ export function useRoom({
     return unsub;
   }, [roomId]);
 
-  // ─── Push local changes via Socket.io ────────────────────────────────────────
+  // ─── Push local changes via Socket.io (skip echoing remote updates) ──────────
   useEffect(() => {
     if (!roomId || !user || !socket || !isConnected) return;
     if (!isEditor) return;
+
+    const sameCode = lastRemoteStateRef.current.code === code;
+    const sameLang = lastRemoteStateRef.current.language === language;
+    const sameStdin = lastRemoteStateRef.current.stdin === stdinValue;
+    if (sameCode && sameLang && sameStdin) return;
+
     const timer = setTimeout(() => {
-      socket.emit('code-update', {
-        roomId,
-        code,
-        language,
-      });
-      socket.emit('stdin-update', {
-        roomId,
-        stdin: stdinValue,
-      });
+      if (
+        lastRemoteStateRef.current.code !== code ||
+        lastRemoteStateRef.current.language !== language
+      ) {
+        lastRemoteStateRef.current.code = code;
+        lastRemoteStateRef.current.language = language;
+        socket.emit('code-update', {
+          roomId,
+          code,
+          language,
+        });
+      }
+      if (lastRemoteStateRef.current.stdin !== stdinValue) {
+        lastRemoteStateRef.current.stdin = stdinValue;
+        socket.emit('stdin-update', {
+          roomId,
+          stdin: stdinValue,
+        });
+      }
     }, 300);
     return () => clearTimeout(timer);
   }, [code, language, stdinValue, roomId, user, isEditor, socket, isConnected]);
@@ -272,9 +359,10 @@ export function useRoom({
       } catch (clientErr) {
         console.warn('[useRoom] Client setDoc failed, falling back to server API:', clientErr.message);
         try {
+          const authHeaders = await getAuthHeaders();
           const res = await fetch(`${apiUrl}/api/rooms/create`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders,
             body: JSON.stringify({
               roomId: id,
               name: `Room ${id}`,
@@ -301,16 +389,20 @@ export function useRoom({
         navigator.clipboard.writeText(id).catch(() => {});
       }
 
-      fetch(`${apiUrl}/api/webhooks/room-event`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          event: 'room_created',
-          roomId: id,
-          userName: displayName,
-          passwordProtected,
-        }),
-      }).catch(console.error);
+      getAuthHeaders()
+        .then((authHeaders) =>
+          fetch(`${apiUrl}/api/webhooks/room-event`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({
+              event: 'room_created',
+              roomId: id,
+              userName: displayName,
+              passwordProtected,
+            }),
+          })
+        )
+        .catch(console.error);
 
       return true;
     },
@@ -364,15 +456,19 @@ export function useRoom({
         toast.success(`Joined room: ${newRoomId}`);
 
         const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-        fetch(`${apiUrl}/api/webhooks/room-event`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            event: 'room_joined',
-            roomId: newRoomId,
-            userName: displayName,
-          }),
-        }).catch(console.error);
+        getAuthHeaders()
+          .then((authHeaders) =>
+            fetch(`${apiUrl}/api/webhooks/room-event`, {
+              method: 'POST',
+              headers: authHeaders,
+              body: JSON.stringify({
+                event: 'room_joined',
+                roomId: newRoomId,
+                userName: displayName,
+              }),
+            })
+          )
+          .catch(console.error);
 
         return true;
       } catch (err) {

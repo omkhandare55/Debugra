@@ -8,7 +8,7 @@ const logger = require('../utils/logger');
  * Provides a trusted, server-side Firestore handle that bypasses Firestore
  * security rules — needed for operations no single client is allowed to perform,
  * such as the stale-room cleanup job (rules only let a room's own creator delete
- * it, see firestore.rules).
+ * it, see firestore.rules) — and an Auth handle for verifying ID tokens.
  *
  * Credential resolution order:
  *   1. FIREBASE_SERVICE_ACCOUNT_BASE64 — base64-encoded service-account JSON.
@@ -17,12 +17,13 @@ const logger = require('../utils/logger');
  *      or the metadata server when running on Google Cloud).
  *   3. FIRESTORE_EMULATOR_HOST — local emulator; no real credentials required.
  *
- * If none are present, `isConfigured` is false and `db` is null. Callers MUST
- * no-op in that case rather than crash, so the rest of the API (/execute, /ai)
- * keeps working without Firebase credentials.
+ * If none are present, `isConfigured` is false and `db`/`auth` are null. Callers
+ * MUST handle that case cleanly rather than crash, so /execute and /ai keep working
+ * without Firebase credentials.
  */
 
 let db = null;
+let auth = null;
 let isConfigured = false;
 let _app = null;
 
@@ -42,6 +43,7 @@ function init() {
   if (getApps().length) {
     _app = getApps()[0];
     db = getFirestore(_app);
+    auth = require('firebase-admin/auth').getAuth(_app);
     isConfigured = true;
     return;
   }
@@ -68,12 +70,14 @@ function init() {
       _app = initializeApp({ credential: applicationDefault() });
     }
     db = getFirestore(_app);
+    auth = require('firebase-admin/auth').getAuth(_app);
     isConfigured = true;
     const mode = serviceAccount ? 'service account' : usingEmulator ? 'emulator' : 'application default credentials';
     logger.info(`[firebaseAdmin] Initialized (${mode}).`);
   } catch (err) {
     isConfigured = false;
     db = null;
+    auth = null;
     _app = null;
     logger.error('[firebaseAdmin] Initialization failed: ' + err.message);
   }
@@ -81,4 +85,4 @@ function init() {
 
 init();
 
-module.exports = { db, isConfigured, getApp: () => _app };
+module.exports = { db, auth, isConfigured, getApp: () => _app };

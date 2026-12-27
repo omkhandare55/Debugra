@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { db } = require('../services/firebaseAdmin'); // modular firebase-admin v14
 const { roomPasswordLimiter } = require('../middleware/rateLimiter');
+const { requireFirebaseAuth } = require('../middleware/requireFirebaseAuth');
 const router = express.Router();
 
 // ── Slow hash comparison using scrypt ────────────────────────────────────────
@@ -54,6 +55,10 @@ router.post('/verify-password', roomPasswordLimiter, async (req, res) => {
   }
   if (password.length > 128) {
     return res.status(400).json({ error: 'password exceeds maximum length.' });
+  }
+
+  if (!db) {
+    return res.status(503).json({ error: 'Room database is not configured.' });
   }
 
   try {
@@ -166,32 +171,42 @@ router.post('/validate-token', roomPasswordLimiter, async (req, res) => {
 
 // ── POST /api/rooms/create ───────────────────────────────────────────────────
 /**
- * Creates a room server-side using Admin SDK (bypasses client security rules/ad-blockers).
+ * Creates a room server-side using Admin SDK (bypasses client ad-blockers).
+ * Requires a verified Firebase ID token and refuses to overwrite existing rooms.
  */
-router.post('/create', async (req, res) => {
-  const { roomId, name, createdBy, isPrivate, passwordProtected, code, language } = req.body;
-  if (!roomId || !createdBy) {
-    return res.status(400).json({ error: 'roomId and createdBy are required.' });
+router.post('/create', requireFirebaseAuth, async (req, res) => {
+  const { roomId, name, isPrivate, passwordProtected, code, language } = req.body;
+  const trimmedRoomId = typeof roomId === 'string' ? roomId.trim() : '';
+
+  if (!trimmedRoomId || trimmedRoomId.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(trimmedRoomId)) {
+    return res.status(400).json({ error: 'A valid roomId is required.' });
+  }
+  if (!db) {
+    return res.status(503).json({ error: 'Room database is not configured.' });
   }
 
+  const createdBy = req.firebaseUser.uid;
+
   try {
-    if (db) {
-      const now = new Date();
-      await db.collection('rooms').doc(roomId.trim()).set({
-        name: name || `Room ${roomId}`,
-        createdBy,
-        isPrivate: Boolean(isPrivate),
-        passwordProtected: Boolean(passwordProtected),
-        code: code || '',
-        language: language || 'python',
-        participantIds: [createdBy],
-        roles: { [createdBy]: 'host' },
-        createdAt: now,
-        updatedAt: now,
-      }, { merge: true });
-    }
-    return res.status(200).json({ success: true, roomId });
+    const now = new Date();
+    const roomRef = db.collection('rooms').doc(trimmedRoomId);
+    await roomRef.create({
+      name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 100) : `Room ${trimmedRoomId}`,
+      createdBy,
+      isPrivate: Boolean(isPrivate),
+      passwordProtected: Boolean(passwordProtected),
+      code: typeof code === 'string' ? code.slice(0, 100000) : '',
+      language: typeof language === 'string' ? language.slice(0, 32) : 'python',
+      participantIds: [createdBy],
+      roles: { [createdBy]: 'host' },
+      createdAt: now,
+      updatedAt: now,
+    });
+    return res.status(201).json({ success: true, roomId: trimmedRoomId });
   } catch (err) {
+    if (err.code === 6 || /ALREADY_EXISTS/i.test(err.message || '')) {
+      return res.status(409).json({ error: 'Room already exists.' });
+    }
     console.error('[rooms] create room error:', err);
     return res.status(500).json({ error: 'Failed to create room server-side.' });
   }

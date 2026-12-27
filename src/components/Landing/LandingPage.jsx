@@ -6,6 +6,7 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
+  sendPasswordResetEmail,
 } from 'firebase/auth';
 import { auth, googleProvider } from '../../services/firebase';
 import toast from 'react-hot-toast';
@@ -439,6 +440,19 @@ export default function LandingPage() {
       toast.error(err.message);
     }
     setLoading(false);
+  };
+
+  const handleForgotPassword = async () => {
+    if (!email.trim()) {
+      toast.error('Please enter your email address first');
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      toast.success('Password reset email sent');
+    } catch (err) {
+      toast.error(err.message);
+    }
   };
 
   return (
@@ -1190,6 +1204,17 @@ export default function LandingPage() {
                     ) : (
                       <EyeOff size={18} strokeWidth={2} />
                     )}
+                  </button>
+                </div>
+              )}
+              {!isSignUp && (
+                <div className="forgot-password-wrapper">
+                  <button
+                    type="button"
+                    className="forgot-password-btn"
+                    onClick={handleForgotPassword}
+                  >
+                    Forgot Password?
                   </button>
                 </div>
               )}

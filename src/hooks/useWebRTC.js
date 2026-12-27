@@ -103,17 +103,21 @@ export function useWebRTC(roomId, user) {
           snapshot.docChanges().forEach(async (change) => {
             if (change.type === 'added') {
               const data = change.doc.data();
-            if (!peersRef.current[data.senderUid]) {
-              const peer = addPeer(data, data.senderUid, mediaStream);
-              peersRef.current[data.senderUid] = peer;
-            } else {
-              peersRef.current[data.senderUid].signal(JSON.parse(data.signal));
+              try {
+                if (!peersRef.current[data.senderUid]) {
+                  const peer = addPeer(data, data.senderUid, mediaStream);
+                  peersRef.current[data.senderUid] = peer;
+                } else {
+                  peersRef.current[data.senderUid].signal(JSON.parse(data.signal));
+                }
+              } catch (signalErr) {
+                console.warn('[useWebRTC] Ignoring malformed signal:', signalErr.message);
+              }
             }
-          }
-        });
-      },
-      (err) => console.warn('[useWebRTC] Signals snapshot error:', err.message)
-    );
+          });
+        },
+        (err) => console.warn('[useWebRTC] Signals snapshot error:', err.message)
+      );
 
       // Periodic sweep for stale signals left by disconnected peers
       sweepIntervalRef.current = setInterval(
@@ -235,8 +239,12 @@ export function useWebRTC(roomId, user) {
     setStream(null);
     setPeers([]);
 
-    // Remove self from participants
-    await deleteDoc(doc(db, 'rooms', roomId, 'voice_participants', user.uid));
+    // Remove self from participants (best-effort in case the room was deleted)
+    try {
+      await deleteDoc(doc(db, 'rooms', roomId, 'voice_participants', user.uid));
+    } catch {
+      // Best-effort cleanup
+    }
 
     // Clean up any stale signals left for this user from disconnected peers
     try {

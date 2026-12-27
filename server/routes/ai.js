@@ -27,9 +27,9 @@ function validateAiInput(req, res, next) {
     return res.status(415).json({ error: 'Content-Type must be application/json' });
   }
 
-  const { code, error, language, question, previousExplanation, input } = req.body;
+  const { code, error, language, question, previousExplanation, input, model } = req.body;
 
-  const stringFields = { code, error, language, question, previousExplanation, input };
+  const stringFields = { code, error, language, question, previousExplanation, input, model };
   for (const [key, value] of Object.entries(stringFields)) {
     if (value !== undefined && value !== null && typeof value !== 'string') {
       return res.status(400).json({ error: `${key} must be a string` });
@@ -105,7 +105,8 @@ const handleCachedRequest = (actionFn) => async (req, res, next) => {
       language: req.body.language,
       question: req.body.question,
       previousExplanation: req.body.previousExplanation,
-      input: req.body.input
+      input: req.body.input,
+      model: req.body.model,
     };
     const bodyHash = crypto.createHash('sha256').update(JSON.stringify(sanitizedBody)).digest('hex');
     const cacheKey = `${req.path}_${getApiKeyFingerprint(apiKey)}_${bodyHash}`;
@@ -122,7 +123,7 @@ const handleCachedRequest = (actionFn) => async (req, res, next) => {
     // Cache the successful result — stats tracking for eviction awareness
     const stats = aiCache.getStats();
     if (stats.evictions > 0) {
-      console.log(`[Cache] Evictions: ${stats.evictions}, Keys: ${Object.keys(aiCache.keys()).length}`);
+      console.log(`[Cache] Evictions: ${stats.evictions}, Keys: ${aiCache.keys().length}`);
     }
     pruneAiCacheForInsert(cacheKey);
     aiCache.set(cacheKey, result);
@@ -184,8 +185,8 @@ router.post('/ask-followup', validateAiInput, handleCachedRequest(async (body, a
 
 // Big-O Complexity Analysis
 router.post('/analyze-complexity', validateAiInput, handleCachedRequest(async (body, apiKey) => {
-  const { code, language } = body;
-  return await analyzeComplexityAI(code, language, apiKey);
+  const { code, language, model } = body;
+  return await analyzeComplexityAI(code, language, apiKey, model);
 }));
 
 module.exports = router;

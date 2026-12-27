@@ -4,28 +4,32 @@
 
 ```mermaid
 graph TB
-    subgraph Frontend ["Frontend (React + Vite)"]
+    subgraph Frontend ["Frontend (React 19 + Vite 8)"]
         UI[UI Layer<br/>Monaco Editor + Panels]
         Auth[Firebase Auth SDK]
         RT[Firestore Realtime Listener]
+        SIOClient[Socket.IO Client]
     end
 
-    subgraph Backend ["Backend (Node.js + Express)"]
+    subgraph Backend ["Backend (Node.js + Express 5)"]
         API[REST API]
-        WB[Wandbox Service]
+        SIOServer[Socket.IO Server]
+        Exec[Judge0 CE + Wandbox Fallback]
         AI[Groq AI Service]
     end
 
     subgraph External ["External Services"]
         Firebase[(Firebase<br/>Auth + Firestore)]
-        Wandbox[(Wandbox API)]
+        Judge0[(Judge0 CE / Wandbox)]
         Groq[(Groq API)]
     end
 
     UI --> Auth --> Firebase
     UI --> RT --> Firebase
+    UI --> SIOClient --> SIOServer
+    SIOServer --> Firebase
     UI --> API
-    API --> WB --> Wandbox
+    API --> Exec --> Judge0
     API --> AI --> Groq
 ```
 
@@ -33,14 +37,14 @@ graph TB
 
 ```
 1. USER ACTION          → React UI captures event
-2. CODE SYNC            → Firestore realtime write (debounced 300ms)
-3. CODE EXECUTION       → POST /api/execute → Wandbox → returns stdout/stderr
-4. AI FEATURES          → POST /api/ai/{action} → Groq → returns AI response
-5. CHAT                 → Firestore collection write → realtime broadcast
+2. CODE / STDIN SYNC    → Socket.IO real-time broadcast (persisted to Firestore on empty room)
+3. ROLES / VOTES / CHAT → Firestore documents & realtime listeners
+4. CODE EXECUTION       → POST /api/execute → Judge0 CE (Wandbox fallback) → stdout/stderr
+5. AI FEATURES          → POST /api/ai/{action} → Groq → structured JSON response
 ```
 
 > [!IMPORTANT]
-> **Key Design Decision:** Firebase handles ALL realtime sync (code state, chat, presence). The Express backend ONLY handles Wandbox execution and Groq AI calls. This keeps the architecture simple and hackathon-friendly.
+> **Key Design Decision:** Real-time code, stdin, cursor, and presence events stream over authenticated Socket.IO connections (with roles derived server-side from Firestore). Room metadata, roles, voting, saved code history, and WebRTC signaling live in Cloud Firestore.
 
 ---
 

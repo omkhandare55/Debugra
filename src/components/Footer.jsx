@@ -135,23 +135,19 @@ const Footer = () => {
                 <path d="M9 18c-4.51 2-5-2-7-2"></path>
               </svg>
             </a>
-            {/* Twitter SVG */}
+            {/* X (formerly Twitter) SVG */}
             <a
-  href="https://x.com"
-  target="_blank"
-  rel="noreferrer"
-  className="hover:text-black transition-colors inline-flex items-center justify-center"
-  style={{ minWidth: '44px', minHeight: '44px' }}
-  aria-label="X"
->
-  <svg
-    className="w-5 h-5"
-    viewBox="0 0 24 24"
-    fill="currentColor" 
-  >
-    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"></path>
-  </svg>
-</a>
+              href="https://x.com"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-white transition-colors inline-flex items-center justify-center"
+              style={{ minWidth: '44px', minHeight: '44px' }}
+              aria-label="X"
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"></path>
+              </svg>
+            </a>
             {/* LinkedIn SVG */}
             <a
               href="https://linkedin.com"

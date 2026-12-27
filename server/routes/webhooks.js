@@ -1,7 +1,6 @@
 const express = require('express');
-const crypto = require('crypto');
 const router = express.Router();
-const { verifyWebhookSignature } = require('../middleware/webhookAuth');
+const { requireFirebaseAuthIfConfigured } = require('../middleware/requireFirebaseAuth');
 
 // ── Rate limiting (built-in — no extra package needed) ──────────────────────
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
@@ -175,7 +174,8 @@ function buildSlackPayload(event, roomId, userName, passwordProtected) {
 router.post(
   '/room-event',
   webhookRateLimiter, // 1. Rate limit first (cheapest check)
-  validateWebhookPayload, // 2. Validate + sanitize input fields
+  requireFirebaseAuthIfConfigured, // 2. Require Firebase ID token when Admin SDK is configured
+  validateWebhookPayload, // 3. Validate + sanitize input fields
   async (req, res) => {
     const { event, roomId, userName, passwordProtected = false } = req.body;
 
