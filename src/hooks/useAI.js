@@ -1,4 +1,4 @@
-﻿import { useState, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import {
   aiFixCode,
@@ -23,7 +23,15 @@ import { OUTPUT_TABS } from '../config/constants';
  * @param {Function} setActiveOutputTab - to auto-switch to AI tab
  * @param {React.RefObject} editorRef - Monaco editor ref (for selection)
  */
-export function useAI({ language, code, stderr, setActiveOutputTab, editorRef, model }) {
+export function useAI({
+  language,
+  code,
+  stderr,
+  stdin = '',
+  setActiveOutputTab,
+  editorRef,
+  model,
+}) {
   const [aiResponse, setAiResponse] = useState(null);
   const [isAILoading, setIsAILoading] = useState(false);
 
@@ -76,8 +84,8 @@ export function useAI({ language, code, stderr, setActiveOutputTab, editorRef, m
   );
 
   const visualize = useCallback(
-    () => withAI(() => aiVisualizeExecution(code, LANGUAGES[language].name, model)),
-    [withAI, code, language, model]
+    () => withAI(() => aiVisualizeExecution(code, LANGUAGES[language].name, stdin, model)),
+    [withAI, code, language, stdin, model]
   );
 
   const generateTests = useCallback(
@@ -97,14 +105,18 @@ export function useAI({ language, code, stderr, setActiveOutputTab, editorRef, m
     setIsDebugLoading(true);
     setDebugResponse(null);
     try {
-      const result = await aiExplainError(code, stderr, LANGUAGES[language].name);
+      const result = await aiExplainError(code, stderr, LANGUAGES[language].name, model);
       setDebugResponse(result);
     } catch (err) {
-      toast.error(err.message || 'AI debug request failed');
+      if (err.status === 429) {
+        showRateLimitToast(err.message, err.retryAfter);
+      } else {
+        toast.error(err.message || 'AI debug request failed');
+      }
     } finally {
       setIsDebugLoading(false);
     }
-  }, [code, stderr, language]);
+  }, [code, stderr, language, model]);
 
   const clearDebug = useCallback(() => setDebugResponse(null), []);
 
@@ -112,7 +124,7 @@ export function useAI({ language, code, stderr, setActiveOutputTab, editorRef, m
     setIsComplexityLoading(true);
     setComplexityResponse(null);
     try {
-      const result = await aiAnalyzeComplexity(code, LANGUAGES[language].name);
+      const result = await aiAnalyzeComplexity(code, LANGUAGES[language].name, model);
       setComplexityResponse(result);
     } catch (err) {
       if (err.status === 429) {
@@ -123,7 +135,7 @@ export function useAI({ language, code, stderr, setActiveOutputTab, editorRef, m
     } finally {
       setIsComplexityLoading(false);
     }
-  }, [code, language]);
+  }, [code, language, model]);
 
   const clearComplexity = useCallback(() => setComplexityResponse(null), []);
 

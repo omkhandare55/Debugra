@@ -255,6 +255,7 @@ export default function EditorPage({ user }) {
     language: editor.language,
     code: editor.code,
     stderr: execution.stderr,
+    stdin: editor.stdinValue,
     setActiveOutputTab: execution.setActiveOutputTab,
     editorRef,
     model: selectedModel,

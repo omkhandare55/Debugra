@@ -126,6 +126,7 @@ export function useRoom({
 
   const [socket, setSocket] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
+  const [isRoomReady, setIsRoomReady] = useState(false);
   const lastRemoteStateRef = useRef({ code: null, language: null, stdin: null });
   const roomLoadedRef = useRef(false);
 
@@ -134,115 +135,131 @@ export function useRoom({
     if (!roomId || !user) {
       setSocket(null);
       setIsConnected(false);
+      setIsRoomReady(false);
       return;
     }
 
-    let cancelled = false;
-    let activeSocket = null;
+    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+    let forceTokenRefresh = false;
+    let authRetryCount = 0;
 
-    const connectSocket = async () => {
-      const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-      let token = '';
-      if (auth.currentUser && typeof auth.currentUser.getIdToken === 'function') {
-        try {
-          token = await auth.currentUser.getIdToken();
-        } catch {
-          // Allow fallback when unauthenticated in local mock mode
+    const newSocket = io(apiUrl, {
+      transports: ['websocket'],
+      auth: async (cb) => {
+        if (auth.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+          try {
+            const token = await auth.currentUser.getIdToken(forceTokenRefresh);
+            forceTokenRefresh = false;
+            cb(token ? { token } : {});
+            return;
+          } catch {
+            forceTokenRefresh = false;
+          }
         }
+        cb({});
+      },
+    });
+
+    setSocket(newSocket);
+
+    newSocket.on('connect', () => {
+      authRetryCount = 0;
+      setIsConnected(true);
+      setIsRoomReady(false);
+      newSocket.emit('join-room', {
+        roomId,
+        user: {
+          uid: user.uid,
+          displayName: user.displayName || user.email?.split('@')[0] || 'Guest',
+          email: user.email,
+        },
+        role: myRole,
+      });
+    });
+
+    newSocket.on('connect_error', (err) => {
+      setIsConnected(false);
+      setIsRoomReady(false);
+      const isAuthError = /auth|token|expired|invalid/i.test(err?.message || '');
+      if (isAuthError && auth.currentUser && authRetryCount < 1) {
+        authRetryCount += 1;
+        forceTokenRefresh = true;
+        newSocket.connect();
+      } else if (isAuthError) {
+        toast.error('Collaboration authentication failed. Please sign in again.');
       }
+    });
 
-      if (cancelled) return;
+    newSocket.on('disconnect', () => {
+      setIsConnected(false);
+      setIsRoomReady(false);
+    });
 
-      const newSocket = io(apiUrl, {
-        transports: ['websocket'],
-        auth: token ? { token } : undefined,
-      });
-      activeSocket = newSocket;
-      setSocket(newSocket);
+    newSocket.on('room-error', ({ error }) => {
+      setIsRoomReady(false);
+      if (error) toast.error(error);
+    });
 
-      newSocket.on('connect', () => {
-        setIsConnected(true);
-        newSocket.emit('join-room', {
-          roomId,
-          user: {
-            uid: user.uid,
-            displayName: user.displayName || user.email?.split('@')[0] || 'Guest',
-            email: user.email,
-          },
-          role: myRole,
-        });
-      });
+    newSocket.on('room-state', ({ code: rCode, language: rLang, stdin: rStdin, activeUsers: rUsers }) => {
+      if (rCode !== undefined) {
+        lastRemoteStateRef.current.code = rCode;
+        setCode(rCode);
+      }
+      if (rLang) {
+        lastRemoteStateRef.current.language = rLang;
+        setLanguage(rLang);
+      }
+      if (rStdin !== undefined) {
+        lastRemoteStateRef.current.stdin = rStdin;
+        setStdinValue(rStdin);
+      }
+      if (Array.isArray(rUsers)) setActiveUsers(rUsers);
+      setIsRoomReady(true);
+    });
 
-      newSocket.on('disconnect', () => {
-        setIsConnected(false);
-      });
+    newSocket.on('presence-update', (users) => {
+      setActiveUsers(users);
+    });
 
-      newSocket.on('room-error', ({ error }) => {
-        if (error) toast.error(error);
-      });
+    newSocket.on('code-update', ({ code: rCode, language: rLang }) => {
+      if (rCode !== undefined) {
+        lastRemoteStateRef.current.code = rCode;
+        setCode(rCode);
+      }
+      if (rLang) {
+        lastRemoteStateRef.current.language = rLang;
+        setLanguage(rLang);
+      }
+    });
 
-      newSocket.on('room-state', ({ code: rCode, language: rLang, stdin: rStdin, activeUsers: rUsers }) => {
-        if (rCode !== undefined) {
-          lastRemoteStateRef.current.code = rCode;
-          setCode(rCode);
-        }
-        if (rLang) {
-          lastRemoteStateRef.current.language = rLang;
-          setLanguage(rLang);
-        }
-        if (rStdin !== undefined) {
-          lastRemoteStateRef.current.stdin = rStdin;
-          setStdinValue(rStdin);
-        }
-        if (Array.isArray(rUsers)) setActiveUsers(rUsers);
-      });
+    newSocket.on('stdin-update', ({ stdin: rStdin }) => {
+      if (rStdin !== undefined) {
+        lastRemoteStateRef.current.stdin = rStdin;
+        setStdinValue(rStdin);
+      }
+    });
 
-      newSocket.on('presence-update', (users) => {
-        setActiveUsers(users);
-      });
-
-      newSocket.on('code-update', ({ code: rCode, language: rLang }) => {
-        if (rCode !== undefined) {
-          lastRemoteStateRef.current.code = rCode;
-          setCode(rCode);
-        }
-        if (rLang) {
-          lastRemoteStateRef.current.language = rLang;
-          setLanguage(rLang);
-        }
-      });
-
-      newSocket.on('stdin-update', ({ stdin: rStdin }) => {
-        if (rStdin !== undefined) {
-          lastRemoteStateRef.current.stdin = rStdin;
-          setStdinValue(rStdin);
-        }
-      });
-
-      newSocket.on('cursor-move', ({ userId, line, col }) => {
-        setRemoteCursors((prev) => ({
-          ...prev,
-          [userId]: { uid: userId, line, col },
-        }));
-      });
-    };
-
-    connectSocket();
+    newSocket.on('cursor-move', ({ userId, line, col }) => {
+      setRemoteCursors((prev) => ({
+        ...prev,
+        [userId]: { uid: userId, line, col },
+      }));
+    });
 
     return () => {
-      cancelled = true;
-      if (activeSocket) {
-        activeSocket.disconnect();
-      }
+      newSocket.disconnect();
       setSocket(null);
       setIsConnected(false);
+      setIsRoomReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId, user]);
 
   // ─── Sync local cursor to Socket.io ──────────────────────────────────────────
   useEffect(() => {
-    if (!roomId || !user || !isEditor || !cursorPos || !socket || !isConnected) return;
+    if (!roomId || !user || !isEditor || !cursorPos || !socket || !isConnected || !isRoomReady) {
+      return;
+    }
     const timer = setTimeout(() => {
       socket.emit('cursor-move', {
         roomId,
@@ -252,7 +269,7 @@ export function useRoom({
       });
     }, 200);
     return () => clearTimeout(timer);
-  }, [roomId, user, isEditor, cursorPos, socket, isConnected]);
+  }, [roomId, user, isEditor, cursorPos, socket, isConnected, isRoomReady]);
 
   // ─── Live sync from Firestore (Roles, Config & Deletion) ─────────────────────
   useEffect(() => {
@@ -286,9 +303,9 @@ export function useRoom({
     return unsub;
   }, [roomId]);
 
-  // ─── Push local changes via Socket.io (skip echoing remote updates) ──────────
+  // ─── Push local changes via Socket.io (wait for room-state & skip echoing remote updates) ─
   useEffect(() => {
-    if (!roomId || !user || !socket || !isConnected) return;
+    if (!roomId || !user || !socket || !isConnected || !isRoomReady) return;
     if (!isEditor) return;
 
     const sameCode = lastRemoteStateRef.current.code === code;
@@ -318,16 +335,16 @@ export function useRoom({
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [code, language, stdinValue, roomId, user, isEditor, socket, isConnected]);
+  }, [code, language, stdinValue, roomId, user, isEditor, socket, isConnected, isRoomReady]);
 
   // ─── Sync active file (language) for presence via Socket.io ─────────────────
   useEffect(() => {
-    if (!roomId || !user || !socket || !isConnected) return;
+    if (!roomId || !user || !socket || !isConnected || !isRoomReady) return;
     socket.emit('active-file-change', {
       roomId,
       language,
     });
-  }, [roomId, user, language, socket, isConnected]);
+  }, [roomId, user, language, socket, isConnected, isRoomReady]);
 
   // ─── Create room ────────────────────────────────────────────────────────────
   const createRoom = useCallback(
