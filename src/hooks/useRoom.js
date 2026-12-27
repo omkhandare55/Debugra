@@ -14,6 +14,7 @@ import toast from 'react-hot-toast';
 import { io } from 'socket.io-client';
 
 const ROOM_AUTH_PREFIX = 'debugra_roomAuth_';
+const API_URL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 
 async function getAuthHeaders() {
   const headers = { 'Content-Type': 'application/json' };
@@ -29,9 +30,7 @@ async function getAuthHeaders() {
 }
 
 async function verifyRoomPassword(roomId, password) {
-  const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-
-  const res = await fetch(`${apiUrl}/api/rooms/verify-password`, {
+  const res = await fetch(`${API_URL}/api/rooms/verify-password`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ roomId, password }),
@@ -55,7 +54,6 @@ async function verifyRoomPassword(roomId, password) {
 }
 
 async function hasValidRoomAccess(roomId) {
-  const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
   const stored = sessionStorage.getItem(`${ROOM_AUTH_PREFIX}${roomId}`);
 
   if (!stored) return false;
@@ -67,7 +65,7 @@ async function hasValidRoomAccess(roomId) {
       return false;
     }
 
-    const res = await fetch(`${apiUrl}/api/rooms/validate-token`, {
+    const res = await fetch(`${API_URL}/api/rooms/validate-token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ roomId, accessToken }),
@@ -139,12 +137,11 @@ export function useRoom({
       return;
     }
 
-    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
     let forceTokenRefresh = false;
     let authRetryCount = 0;
 
-    const newSocket = io(apiUrl, {
-      transports: ['websocket'],
+    const newSocket = io(API_URL || undefined, {
+      transports: ['websocket', 'polling'],
       auth: async (cb) => {
         if (auth.currentUser && typeof auth.currentUser.getIdToken === 'function') {
           try {
@@ -356,7 +353,6 @@ export function useRoom({
       const id = crypto.randomUUID().slice(0, 8);
       const trimmedPassword = roomPassword.trim();
       const passwordProtected = Boolean(trimmedPassword);
-      const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
       const uid = user?.uid || 'guest-' + id;
       const displayName = user?.displayName || user?.email?.split('@')[0] || 'Guest';
 
@@ -377,7 +373,7 @@ export function useRoom({
         console.warn('[useRoom] Client setDoc failed, falling back to server API:', clientErr.message);
         try {
           const authHeaders = await getAuthHeaders();
-          const res = await fetch(`${apiUrl}/api/rooms/create`, {
+          const res = await fetch(`${API_URL}/api/rooms/create`, {
             method: 'POST',
             headers: authHeaders,
             body: JSON.stringify({
@@ -408,7 +404,7 @@ export function useRoom({
 
       getAuthHeaders()
         .then((authHeaders) =>
-          fetch(`${apiUrl}/api/webhooks/room-event`, {
+          fetch(`${API_URL}/api/webhooks/room-event`, {
             method: 'POST',
             headers: authHeaders,
             body: JSON.stringify({
@@ -472,10 +468,9 @@ export function useRoom({
         localStorage.setItem('debugra_roomId', newRoomId);
         toast.success(`Joined room: ${newRoomId}`);
 
-        const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
         getAuthHeaders()
           .then((authHeaders) =>
-            fetch(`${apiUrl}/api/webhooks/room-event`, {
+            fetch(`${API_URL}/api/webhooks/room-event`, {
               method: 'POST',
               headers: authHeaders,
               body: JSON.stringify({

@@ -14,7 +14,7 @@ module.exports = (err, req, res, next) => {
   console.error('❌ Error:', isDev ? err?.stack || err?.message : err?.message || 'Unknown error');
 
   const message =
-    (status >= 400 && status < 500) || isDev
+    (status >= 400 && status < 500) || err?.expose === true || isDev
       ? err?.message || 'Internal server error'
       : 'Internal server error';
 

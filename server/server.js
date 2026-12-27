@@ -101,26 +101,40 @@ const defaultDevOrigins = [
   'http://127.0.0.1:5173',
   'https://debugra.tech',
   'https://www.debugra.tech',
+  'https://debugra.vercel.app',
 ];
 
-// FIX 1: Move unique() above its first usage to avoid
-// calling it before it is defined
 function unique(values) {
   return [...new Set(values.filter(Boolean))];
 }
 
-// FIX 2: Parse CORS_ORIGINS and CLIENT_URL independently
-// and merge both — not OR — so neither is silently dropped
+function normalizeOrigin(raw) {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      return new URL(trimmed).origin;
+    } catch {
+      logger.warn(`[CORS] Ignoring invalid origin URL: ${trimmed}`);
+      return '';
+    }
+  }
+  if (/^[a-z0-9.-]+(:\d+)?$/i.test(trimmed)) {
+    const normalized = `https://${trimmed}`;
+    logger.warn(`[CORS] Normalized scheme-less origin "${trimmed}" to "${normalized}"`);
+    return normalized;
+  }
+  logger.warn(`[CORS] Ignoring invalid origin entry: ${trimmed}`);
+  return '';
+}
+
 const extraOrigins = unique([
   ...(process.env.CORS_ORIGINS || '').split(','),
-  ...(process.env.CLIENT_URL   || '').split(','),
-].map((o) => o.trim()));
+  ...(process.env.CLIENT_URL || '').split(','),
+].map(normalizeOrigin));
 
-// FIX 3: Merge defaults + extras so production domains
-// are always present regardless of env var configuration
 const allowedOrigins = unique([...defaultDevOrigins, ...extraOrigins]);
 
-// FIX 4: Log on startup so you can verify in any environment
 logger.info('[CORS] Allowed origins: ' + allowedOrigins.join(', '));
 
 function buildCspDirectives() {
@@ -344,4 +358,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, server, buildCspDirectives };
+module.exports = { app, server, buildCspDirectives, normalizeOrigin };

@@ -1,17 +1,7 @@
 import axios from 'axios';
 import { getSessionApiKey } from './secureApiKeyStore';
 
-const API_URL =
-  import.meta.env.VITE_API_URL ||
-  (import.meta.env.MODE !== 'production' ? 'http://localhost:3001' : '');
-
-if (!import.meta.env.VITE_API_URL && import.meta.env.MODE !== 'production') {
-  console.warn(
-    '[api.js] VITE_API_URL is not set. ' +
-      'Falling back to http://localhost:3001 for development. ' +
-      'Create a .env file and set VITE_API_URL to silence this warning.'
-  );
-}
+const API_URL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 
 // ─── Axios Instance ────────────────────────────────────────────────────────────
 const api = axios.create({
@@ -46,6 +36,13 @@ api.interceptors.response.use(
       );
       err.status = 429;
       err.retryAfter = retryAfter;
+      return Promise.reject(err);
+    }
+    if (!error.response && (error.code === 'ERR_NETWORK' || error.message === 'Network Error')) {
+      const err = new Error(
+        'Network error: unable to reach the server. Check your connection, backend status, or allowed origin (CORS) and try again.'
+      );
+      err.code = error.code || 'ERR_NETWORK';
       return Promise.reject(err);
     }
     const message =

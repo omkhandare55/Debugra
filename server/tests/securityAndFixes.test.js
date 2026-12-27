@@ -61,6 +61,25 @@ describe('errorHandler middleware', () => {
     expect(res.body.error).toBe('Not allowed by CORS');
     consoleSpy.mockRestore();
   });
+
+  it('preserves explicitly exposed 502 messages in production', async () => {
+    process.env.NODE_ENV = 'production';
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const app = express();
+    const gatewayErr = Object.assign(
+      new Error('Code execution services are temporarily unavailable. Please retry in a moment.'),
+      { status: 502, expose: true }
+    );
+    app.get('/gateway', (_req, _res, next) => next(gatewayErr));
+    app.use(errorHandler);
+
+    const res = await request(app).get('/gateway');
+    expect(res.status).toBe(502);
+    expect(res.body.error).toBe(
+      'Code execution services are temporarily unavailable. Please retry in a moment.'
+    );
+    consoleSpy.mockRestore();
+  });
 });
 
 describe('/api/ai validation & model-aware caching', () => {
