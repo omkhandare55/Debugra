@@ -71,5 +71,4 @@ Maintainers may take any action they deem appropriate in response to unacceptabl
 
 This Code of Conduct is adapted from the Contributor Covenant, version 2.1.
 
-For more information, visit:
-https://www.contributor-covenant.org/
+For more information, visit: https://www.contributor-covenant.org/version/2/1/code_of_conduct/

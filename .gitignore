@@ -22,3 +22,6 @@ eslint_out.json
 create_cors_issue.cjs
 create_gssoc_labels.cjs
 server/logs/
+playwright-report/
+test-results/
+temurin*.zip

@@ -936,3 +936,22 @@
 .password-toggle:focus {
   outline: none;
 }
+
+.forgot-password-wrapper {
+  text-align: right;
+  margin-top: 4px;
+  margin-bottom: 4px;
+}
+
+.forgot-password-btn {
+  background: none;
+  border: none;
+  color: var(--brand);
+  cursor: pointer;
+  font-size: 0.85rem;
+  padding: 0;
+}
+
+.forgot-password-btn:hover {
+  text-decoration: underline;
+}

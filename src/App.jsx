@@ -73,14 +73,15 @@ export default function App() {
     return onAuthStateChanged(auth, (u) => setUser(u));
   }, []);
 
-  // Test helper: allow forcing a fake user via URL query param `?testUser=1`
+  // Test helper: allow forcing a fake user via URL query param `?testUser=1` in dev/test only
   useEffect(() => {
+    if (!import.meta.env.DEV) return;
     try {
       const params = new URLSearchParams(window.location.search);
       if (!user && params.get('testUser') === '1') {
         setUser({ uid: 'test-user', displayName: 'Playwright Tester', email: 'pw@test' });
       }
-    } catch (e) {
+    } catch {
       // ignore in non-browser environments
     }
   }, [user]);

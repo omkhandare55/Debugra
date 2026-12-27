@@ -99,6 +99,7 @@ export default function NotFoundPage() {
             <button
               type="button"
               className="feedback-theme-toggle"
+              style={{ width: "auto", padding: "0 1rem", whiteSpace: "nowrap" }}
               onClick={() => window.history.back()}
             >
               ← Go Back

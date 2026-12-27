@@ -14,98 +14,87 @@ A professional, real-time collaborative code editor for developers and CS studen
 ## Features
 
 - **VS Code-Like UI** — Professional dark-mode interface with status bar, tab bar, and keyboard shortcuts (`Ctrl+Enter` to run)
-- **Multi-Language Execution** — Run 18+ languages (Python, Java, C++, JavaScript, Go, Rust, SQLite and more) powered by the Wandbox API — permanently free
-- **Monaco Editor** — Syntax highlighting, autocomplete, bracket matching, snippets, and code formatting
-- **AI Time-Travel Debugger** — Step-by-step execution visualization, error explanations, logic breakdown, and test case generation
+- **Multi-Language Execution** — Run 18+ languages (Python, Java, C++, JavaScript, Go, Rust, SQLite and more) powered by Judge0 CE with automatic Wandbox fallback
+- **Monaco Editor** — Syntax highlighting, autocomplete, bracket matching, snippets, Vim/Emacs keymaps, and code formatting
+- **AI Time-Travel Debugger** — Step-by-step execution visualization, error explanations, logic breakdown, Big-O complexity analysis, security audit, and test case generation
 - **AI Fix with "Apply Solution"** — Click "Fix" to generate an AI solution, review it in the AI panel, and apply it to the editor with a single click
 - **Encrypted Personal Groq Keys** — Optional user-provided Groq keys are encrypted locally with AES-GCM and unlocked only for the current browser session
-- **Real-Time Collaboration** — Create rooms, share a Room ID, and code together with live Firebase sync
+- **Real-Time Collaboration** — Create rooms, share a Room ID, and code together with low-latency Socket.IO sync and Firestore room persistence
 - **Persistent Rooms & Easy Exit** — Auto-rejoin rooms on page refresh, and easily leave a room with the "Exit Room" button
-- **Access Control & Presence** — Author-managed edit permissions with request/approve/deny/revoke flow, displaying real user names
-- **Live User Tracking** — Clickable status bar showing all connected members with a dropdown list
-- **Team Chat** — In-editor real-time messaging for collaborators
+- **Access Control & Presence** — Role-based permissions (`host`, `editor`, `viewer`), voting for shared execution, and live user tracking
+- **Team Chat & Voice/Video** — In-editor real-time messaging and WebRTC audio/video collaboration
 - **Saved Code History** — Authenticated users can save code with custom file names to Firestore and reload it anytime
 - **User Input (stdin)** — Auto-detects input functions and syncs stdin across all room members
-- **Clean & Aesthetic UI** — Minimalist design system using geometric symbols (`✦`, `⟡`) and language badges (`PY`, `JS`, `C++`) instead of generic emojis
-- **100/100 Accessibility** — Perfect Lighthouse A11y score with ARIA labels, semantic HTML, and high-contrast visuals
+- **Clean & Aesthetic UI** — Minimalist design system using geometric symbols (`✦`, `⟡`) and language icons
+- **100/100 Accessibility** — Lighthouse A11y score with ARIA labels, semantic HTML, focus-visible rings, and high-contrast visuals
 - **Smart Branding** — High-resolution SVG logos and a smart favicon that automatically adapts to the user's OS-level dark/light mode preferences
-- **Mobile Responsive** — Bootstrap-powered responsive layout with a dedicated mobile bottom navigation bar
-- **SQLite (SQL)** — SQL execution uses SQLite 3.46.1 via Wandbox — no `CREATE DATABASE` needed
+- **Mobile Responsive** — Responsive layout with a dedicated mobile bottom navigation bar
+- **SQLite (SQL)** — SQL execution uses SQLite 3.46.1 — no `CREATE DATABASE` needed
 
 ---
 
 ## Tech Stack
 
-| Layer           | Technology                                        |
-| --------------- | ------------------------------------------------- |
-| Frontend        | React 18, Vite, Monaco Editor                     |
-| Styling         | Vanilla CSS + Bootstrap 5 (dark VS Code theme)    |
-| Auth & Database | Firebase Auth, Cloud Firestore                    |
-| Code Execution  | Wandbox API (free, serverless)                    |
-| AI Features     | Groq SDK — `llama-3.3-70b-versatile` + node-cache |
-| Backend         | Express.js (Node.js) with Rate Limiting & Helmet  |
-| Icons           | Bootstrap Icons                                   |
+| Layer           | Technology                                                |
+| --------------- | --------------------------------------------------------- |
+| Frontend        | React 19, Vite 8, Monaco Editor, React Router 7           |
+| Styling         | Vanilla CSS + Tailwind CSS v4 + Bootstrap 5               |
+| Auth & Database | Firebase Auth, Cloud Firestore                            |
+| Realtime Sync   | Socket.IO 4 (code, stdin, cursors, presence) + Firestore  |
+| Code Execution  | Judge0 CE (primary) with Wandbox API fallback             |
+| AI Features     | Groq SDK — `llama-3.3-70b-versatile` (default) + node-cache |
+| Backend         | Express 5 (Node.js) with Rate Limiting, Helmet & Winston  |
+| Icons           | Bootstrap Icons, Lucide React, React Icons                |
 
 ---
 
 ## Architecture
 
-Debugra follows an **industry-level** component architecture — business logic is fully decoupled from UI through custom React hooks.
+Debugra decouples business logic from UI through custom React hooks and a hybrid Socket.IO + Firestore collaboration layer.
 
 ### Custom Hooks (`src/hooks/`)
 
-| Hook           | Responsibility                                            |
-| -------------- | --------------------------------------------------------- |
-| `useEditor`    | Code, language, font size, stdin, save to cloud, download |
-| `useExecution` | Run code via Wandbox, stdout/stderr, execution timing     |
-| `useAI`        | Fix, Explain, Visualize, Generate Tests via Groq          |
-| `useRoom`      | Firebase room sync, create/join, access control, presence |
-| `useIsMobile`  | Reactive viewport detection for responsive layout         |
+| Hook                | Responsibility                                              |
+| ------------------- | ----------------------------------------------------------- |
+| `useEditor`         | Code, language, font size, stdin, save to cloud, download   |
+| `useExecution`      | Run code via Judge0 CE/Wandbox, stdout/stderr, timing       |
+| `useAI`             | Fix, Explain, Visualize, Audit, Tests, Complexity via Groq  |
+| `useRoom`           | Socket.IO live sync + Firestore room state, roles & voting  |
+| `useWebRTC`         | Peer-to-peer voice channel signaling via Firestore          |
+| `useCodeSummarizer` | Floating code summary helper                                |
+| `useAudioFeedback`  | Optional execution success/error sound cues                 |
+| `useIsMobile`       | Reactive viewport detection for responsive layout           |
 
 ### Project Structure
 
 ```
 debugra/
 ├── src/
-│   ├── config/
-│   │   └── constants.js          # All app-wide constants (breakpoints, defaults, enums)
-│   ├── hooks/
-│   │   ├── index.js              # Barrel export for all hooks
-│   │   ├── useEditor.js          # Local editor state
-│   │   ├── useExecution.js       # Code execution logic
-│   │   ├── useAI.js              # Groq AI features
-│   │   ├── useRoom.js            # Firebase room & collaboration
-│   │   └── useIsMobile.js        # Responsive viewport hook
+│   ├── config/constants.js         # App-wide constants (breakpoints, defaults, enums)
+│   ├── context/ThemeContext.jsx    # Light/dark theme state
+│   ├── hooks/                      # Custom hooks (useRoom, useEditor, useExecution, useAI, useWebRTC, ...)
 │   ├── components/
-│   │   ├── Auth/                 # Login/Signup modal
-│   │   ├── Chat/                 # Team chat panel
-│   │   ├── Editor/
-│   │   │   ├── EditorPage.jsx            # Orchestrator (~250 lines)
-│   │   │   ├── AIResponsePanel.jsx       # AI output renderer
-│   │   │   ├── CollaborationControls.jsx # Room access control UI
-│   │   │   ├── EditorStatusBar.jsx       # VS Code-style status bar
-│   │   │   ├── MobileBottomNav.jsx       # Mobile tab navigation
-│   │   │   └── HistoryPanel.jsx          # Saved code history sidebar
-│   │   ├── Landing/              # Landing page
-│   │   ├── Output/               # Visualization panel
-│   │   └── Problem/              # Problem description panel
+│   │   ├── Auth/                   # Login/Signup modal & account settings
+│   │   ├── Chat/                   # Team chat panel
+│   │   ├── Editor/                 # EditorPage, AIResponsePanel, ComplexityOverlay, VideoCall, HistoryPanel, ...
+│   │   ├── Icons/                  # Custom file/language icons
+│   │   ├── Landing/                # Landing page & contributors page
+│   │   ├── FeedbackPage.jsx
+│   │   ├── Footer.jsx
+│   │   └── NotFound.jsx            # 404 fallback page
 │   ├── services/
-│   │   ├── api.js                # Axios instance with interceptors + all API calls
-│   │   └── firebase.js           # Firebase config
-│   ├── utils/
-│   │   ├── languageConfig.js     # Language templates and Monaco mappings
-│   │   └── snippetsConfig.js     # Monaco code snippet definitions
-│   ├── App.jsx
-│   └── index.css                 # Global design system tokens + responsive styles
-├── server/                       # Backend (Express.js)
-│   ├── routes/
-│   │   ├── execute.js            # /api/execute — Wandbox code execution
-│   │   └── ai.js                 # /api/ai/* — Groq AI endpoints
-│   ├── services/
-│   │   └── judge0Service.js      # Wandbox API wrapper
-│   ├── middleware/
-│   │   └── errorHandler.js
+│   │   ├── api.js                  # Axios instance with interceptors + API helpers
+│   │   ├── firebase.js             # Firebase client config
+│   │   └── secureApiKeyStore.js    # AES-GCM session storage for optional Groq keys
+│   └── utils/                      # Language configs, Monaco Vim/Emacs keymaps, snippets, report exports
+├── server/                         # Backend (Express 5 + Socket.IO 4)
+│   ├── middleware/                 # errorHandler, rateLimiters, requireAdminToken, requireFirebaseAuth, memoryTracker, webhookAuth
+│   ├── routes/                     # execute, ai, rooms, webhooks, memory
+│   ├── services/                   # judge0Service, groqService, socketService, firebaseAdmin, roomCleanupService, memoryProfiler
+│   ├── utils/logger.js
+│   ├── tests/                      # Jest unit/integration tests
 │   └── server.js
+├── tests/                          # Playwright E2E specs & Firestore rules tests
 ├── index.html
 ├── package.json
 └── vite.config.js

@@ -18,8 +18,8 @@ export default function ContributorsPage() {
     const fetchGitHubData = async () => {
       try {
         const [contributorsRes, repoRes] = await Promise.all([
-          fetch('https://api.github.com/repos/vijaypatil477/Debugra/contributors'),
-          fetch('https://api.github.com/repos/vijaypatil477/Debugra'),
+          fetch('https://api.github.com/repos/omkhandare55/Debugra/contributors'),
+          fetch('https://api.github.com/repos/omkhandare55/Debugra'),
         ]);
 
         if (!contributorsRes.ok || !repoRes.ok) {
@@ -221,7 +221,7 @@ export default function ContributorsPage() {
 
           <div className="contributors-cta-buttons">
             <a
-              href="https://github.com/vijaypatil477/Debugra"
+              href="https://github.com/omkhandare55/Debugra"
               target="_blank"
               rel="noreferrer"
               className="landing-btn-primary landing-btn-lg"

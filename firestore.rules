@@ -2,10 +2,32 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function roomExists(roomId) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId));
+    }
+
+    function roomData(roomId) {
+      return get(/databases/$(database)/documents/rooms/$(roomId)).data;
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn()
+        && roomExists(roomId)
+        && (
+          request.auth.uid == roomData(roomId).createdBy
+          || (roomData(roomId).participantIds is list && request.auth.uid in roomData(roomId).participantIds)
+          || (roomData(roomId).roles is map && request.auth.uid in roomData(roomId).roles)
+        );
+    }
+
     // ── USERS COLLECTION ───────────────────────────────────────────────────
     // Allow users to access their own user documents and subcollections (e.g. savedCode)
     match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
 
     // Allow public read access to user profiles so display name checks during signup work
@@ -17,14 +39,15 @@ service cloud.firestore {
     match /rooms/{roomId} {
       // ── READ ─────────────────────────────────────────────────────────────
       // Allow any authenticated user to read room documents (needed to inspect/join rooms)
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
 
       // ── WRITE ────────────────────────────────────────────────────────────
-      allow create: if request.auth != null
+      allow create: if isSignedIn()
+                    && request.resource.data.createdBy == request.auth.uid
                     && !('passwordHash' in request.resource.data)
                     && !('passwordSalt' in request.resource.data);
 
-      allow update: if request.auth != null 
+      allow update: if isSignedIn()
                     && (
                       // Host/Creator can update anything (except writing password hash/salt from client)
                       (request.auth.uid == resource.data.createdBy && !('passwordHash' in request.resource.data) && !('passwordSalt' in request.resource.data))
@@ -34,8 +57,8 @@ service cloud.firestore {
                         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdBy', 'passwordHash', 'passwordSalt', 'roles'])
                       )
                       || (
-                        // Viewers can only join/leave/vote but cannot modify code, language, roles, or settings.
-                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['code', 'language', 'createdBy', 'passwordHash', 'passwordSalt'])
+                        // Viewers can only join/leave/vote but cannot modify code, language, stdin, execution results, roles, or settings.
+                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['code', 'language', 'stdinValue', 'executionResult', 'createdBy', 'passwordHash', 'passwordSalt'])
                         && (
                           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['roles'])
                           || (
@@ -46,55 +69,54 @@ service cloud.firestore {
                       )
                     );
 
-      allow delete: if request.auth != null 
+      allow delete: if isSignedIn()
                     && request.auth.uid == resource.data.createdBy;
 
       // ── ROOM SUBCOLLECTIONS ──────────────────────────────────────────────
 
-      // Subcollection for collaborative voting
+      // Subcollection for collaborative voting (room members only)
       match /votes/{voteId} {
-        allow read: if request.auth != null;
-        allow create, update: if request.auth != null;
-        allow delete: if request.auth != null;
+        allow read, create, update, delete: if isRoomMember(roomId);
       }
 
       // Subcollection for collaborative cursors
       match /cursors/{userId} {
-        allow read: if request.auth != null;
-        allow write: if request.auth != null && request.auth.uid == userId;
+        allow read: if isRoomMember(roomId);
+        allow write: if isRoomMember(roomId) && request.auth.uid == userId;
       }
 
-      // Subcollection for chat messages
+      // Subcollection for chat messages (room members only)
       match /messages/{messageId} {
-        allow read, create: if request.auth != null;
+        allow read, create: if isRoomMember(roomId);
       }
 
       // Subcollections for WebRTC Video / Voice Calls & Signaling
       match /calls/{callId} {
-        allow read, write: if request.auth != null;
+        allow read, write: if isSignedIn();
       }
       match /calls/{callId}/{document=**} {
-        allow read, write: if request.auth != null;
+        allow read, write: if isSignedIn();
       }
 
       match /voice_participants/{userId} {
-        allow read, write: if request.auth != null;
+        allow read: if isSignedIn();
+        allow write: if isSignedIn() && request.auth.uid == userId;
       }
 
       match /signals/{signalId} {
-        allow read, create, delete: if request.auth != null;
+        allow read, create, delete: if isSignedIn();
       }
 
-      // Subcollection for Whiteboard Drawings
+      // Subcollection for Whiteboard Drawings (room members only)
       match /drawings/{drawingId} {
-        allow read, create, delete: if request.auth != null;
+        allow read, create, delete: if isRoomMember(roomId);
       }
     }
 
     // ── Public room metadata subcollection ───────────────────────────────────
     match /rooms/{roomId}/meta/{document} {
-      allow read:  if true;
-      allow write: if request.auth != null;
+      allow read: if true;
+      allow write: if isRoomMember(roomId);
     }
 
     // ── All other collections: deny by default ───────────────────────────────
