@@ -109,19 +109,20 @@ class MemoryProfilerService {
       );
     }
 
-    // 2. Check for consecutive memory climbs (leak signature)
+    // 2. Check for consecutive meaningful memory climbs (ignore sub-0.5MB idle jitter)
     if (this.snapshots.length >= 2) {
       const prev = this.snapshots[this.snapshots.length - 2];
-      if (latest.heapUsed > prev.heapUsed) {
+      const deltaMB = latest.heapUsed - prev.heapUsed;
+      if (deltaMB >= 0.5) {
         this.climbCounter++;
-      } else if (latest.heapUsed < prev.heapUsed) {
+      } else if (deltaMB < 0) {
         // Reset or decay on garbage collection/drop
         this.climbCounter = Math.max(0, this.climbCounter - 1);
       }
 
       if (this.climbCounter >= this.settings.consecutiveClimbLimit) {
         this.addWarning(
-          "WARNING",
+          'WARNING',
           `Suspected Memory Leak: Heap allocation has risen consecutively for ${this.climbCounter} samples. Recent: ${prev.heapUsed}MB -> ${latest.heapUsed}MB.`
         );
       }

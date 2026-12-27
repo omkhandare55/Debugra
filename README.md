@@ -195,9 +195,13 @@ CSP_REPORT_URI=/api/security/csp-report
 GROQ_API_KEY=your_groq_api_key
 # DEBUGRA_ADMIN_TOKEN (Generate a secure token locally using terminal: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 DEBUGRA_ADMIN_TOKEN=your_generated_secure_admin_token_here
+# Required in production for authenticated Socket.IO, server-derived room roles,
+# POST /api/rooms/create, /api/rooms/verify-password, and stale room cleanup:
+FIREBASE_SERVICE_ACCOUNT_BASE64=your_base64_encoded_service_account_json
 ```
 
 `CORS_ORIGINS` accepts a comma-separated list of trusted frontend origins. `CSP_REPORT_URI` enables browser CSP violation reports through `/api/security/csp-report`.
+`FIREBASE_SERVICE_ACCOUNT_BASE64` (or `GOOGLE_APPLICATION_CREDENTIALS` / `FIRESTORE_EMULATOR_HOST`) enables Firebase Admin features; without it, Socket.IO runs without token verification and `/api/rooms/create` + `/api/rooms/verify-password` return `503`.
 `DEBUGRA_ADMIN_TOKEN` is required for `/api/admin/memory-profile` diagnostic endpoints. Send it as either `Authorization: Bearer <token>` or `x-admin-token: <token>`.
 
 ### 5. Start development servers

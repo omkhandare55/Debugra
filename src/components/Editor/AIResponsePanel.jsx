@@ -86,20 +86,24 @@ function TestCard({ tc, i }) {
 function TestCasesPanel({ testCases }) {
   const edgeCount = testCases.filter((tc) => tc.type === 'edge').length;
   const normalCount = testCases.length - edgeCount;
+  const formatTestValue = (val) =>
+    typeof val === 'object' && val !== null ? JSON.stringify(val) : String(val ?? '');
   const handleDownload = () => {
     const lines = testCases
-      .map((tc, i) =>
-        [
+      .map((tc, i) => {
+        const inputStr = formatTestValue(tc.input);
+        const expectedStr = formatTestValue(tc.expected);
+        return [
           `// Test ${i + 1} — ${tc.type || 'normal'}`,
-          `// Input:    ${tc.input}`,
-          `// Expected: ${tc.expected}`,
+          `// Input:    ${inputStr}`,
+          `// Expected: ${expectedStr}`,
           tc.description ? `// Note: ${tc.description}` : '',
-          `assert(run(${tc.input}) === ${tc.expected});`,
+          `assert(run(${inputStr}) === ${expectedStr});`,
           '',
         ]
           .filter(Boolean)
-          .join('\n')
-      )
+          .join('\n');
+      })
       .join('\n');
     const blob = new Blob([`// Auto-generated Test Cases — Debugra AI\n\n${lines}`], {
       type: 'text/plain',

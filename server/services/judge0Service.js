@@ -83,7 +83,7 @@ let wandboxCompilerCache = { expiresAt: 0, list: null };
 async function resolveWandboxCompiler(languageId, currentCompiler) {
   const now = Date.now();
   if (!wandboxCompilerCache.list || now >= wandboxCompilerCache.expiresAt) {
-    const { data } = await axios.get(WANDBOX_LIST_API, { timeout: 10000 });
+    const { data } = await axios.get(WANDBOX_LIST_API, { timeout: 5000 });
     wandboxCompilerCache = {
       list: Array.isArray(data) ? data : [],
       expiresAt: now + 60 * 60 * 1000,
@@ -126,7 +126,7 @@ async function executeCode(sourceCode, languageId, stdin = '') {
         stdin: stdin || '',
       },
       {
-        timeout: 15000,
+        timeout: 10000,
         headers: judge0Config.headers,
       }
     );
@@ -167,7 +167,7 @@ async function executeCode(sourceCode, languageId, stdin = '') {
       if (COMPILER_OPTIONS[compilerName]) {
         body.compiler_option_raw = COMPILER_OPTIONS[compilerName];
       }
-      return axios.post(WANDBOX_API, body, { timeout: 15000 });
+      return axios.post(WANDBOX_API, body, { timeout: 12000 });
     };
 
     let response;

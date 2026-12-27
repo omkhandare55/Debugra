@@ -44,7 +44,7 @@ graph TB
 ```
 
 > [!IMPORTANT]
-> **Key Design Decision:** Real-time code, stdin, cursor, and presence events stream over authenticated Socket.IO connections (with roles derived server-side from Firestore). Room metadata, roles, voting, saved code history, and WebRTC signaling live in Cloud Firestore.
+> **Key Design Decision:** Real-time code, stdin, cursor, and presence events stream over Socket.IO. When Firebase Admin credentials are configured (`FIREBASE_SERVICE_ACCOUNT_BASE64`, `GOOGLE_APPLICATION_CREDENTIALS`, or `FIRESTORE_EMULATOR_HOST`), Socket.IO enforces Firebase ID token verification and derives roles server-side from Firestore; without credentials, the server falls back to unauthenticated development mode with client-supplied identity/roles. Room metadata, roles, voting, saved code history, and WebRTC signaling live in Cloud Firestore.
 
 ---
 

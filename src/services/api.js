@@ -59,11 +59,15 @@ api.interceptors.response.use(
 
 // ─── Code Execution ────────────────────────────────────────────────────────────
 export const executeCode = async (sourceCode, languageId, stdin = '') => {
-  const { data } = await api.post('/api/execute', {
-    source_code: sourceCode,
-    language_id: languageId,
-    stdin,
-  });
+  const { data } = await api.post(
+    '/api/execute',
+    {
+      source_code: sourceCode,
+      language_id: languageId,
+      stdin,
+    },
+    { timeout: 45000 }
+  );
   return data;
 };
 
@@ -98,8 +102,8 @@ export const aiVisualizeExecution = async (code, language, input = '', model = '
   return data;
 };
 
-export const aiAnalyzeComplexity = async (code, language) => {
-  const { data } = await api.post('/api/ai/analyze-complexity', { code, language });
+export const aiAnalyzeComplexity = async (code, language, model = '') => {
+  const { data } = await api.post('/api/ai/analyze-complexity', { code, language, model });
   return data;
 };
 

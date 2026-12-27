@@ -1,13 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import {
-  collection,
-  addDoc,
-  query,
-  orderBy,
-  onSnapshot,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { db } from '../../services/firebase';
+import toast from 'react-hot-toast';
 
 const hashColor = (str) => {
   const colors = [
@@ -42,6 +34,12 @@ export default function ChatPanel({ roomId, user, isOpen, onToggle, socket }) {
   useEffect(() => {
     isOpenRef.current = isOpen;
   }, [isOpen]);
+
+  // Clear messages when switching or leaving rooms
+  useEffect(() => {
+    setMessages([]);
+    setUnreadCount(0);
+  }, [roomId]);
 
   useEffect(() => {
     if (!socket || !roomId) return;
@@ -97,14 +95,14 @@ export default function ChatPanel({ roomId, user, isOpen, onToggle, socket }) {
   };
   const handleDownloadReport = () => {
     if (!messages || messages.length === 0) {
-      alert('No logs available to download!');
+      toast.error('No messages available to download.');
       return;
     }
 
-    let markdownContent = '# AI Explanation & Debug Report\n\n';
+    let markdownContent = '# Team Chat Transcript\n\n';
 
     messages.forEach((msg) => {
-      const sender = msg.uid === user?.uid ? 'You' : 'AI Assistant';
+      const sender = msg.uid === user?.uid ? 'You' : msg.displayName || 'Participant';
       markdownContent += `### **${sender}**:\n${msg.text}\n\n---\n\n`;
     });
 
@@ -114,7 +112,7 @@ export default function ChatPanel({ roomId, user, isOpen, onToggle, socket }) {
 
     const hiddenAnchor = document.createElement('a');
     hiddenAnchor.href = downloadUrl;
-    hiddenAnchor.download = `debug-report-${roomId || 'session'}.md`;
+    hiddenAnchor.download = `chat-transcript-${roomId || 'session'}.md`;
 
     document.body.appendChild(hiddenAnchor);
     hiddenAnchor.click();
