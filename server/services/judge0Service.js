@@ -29,32 +29,80 @@ function getJudge0Config() {
 }
 
 const WANDBOX_API = 'https://wandbox.org/api/compile.json';
+const WANDBOX_LIST_API = 'https://wandbox.org/api/list.json';
 
 const WANDBOX_COMPILERS = {
-  71: 'cpython-3.13.8',      // Python
-  63: 'nodejs-20.17.0',     // JavaScript
-  80: 'typescript-5.6.2',   // TypeScript
-  62: 'openjdk-jdk-21+35',  // Java
-  54: 'gcc-13.2.0',         // C++
-  55: 'gcc-13.2.0-c',       // C
-  60: 'go-1.23.2',          // Go
-  73: 'rust-1.82.0',        // Rust
-  56: 'dotnetcore-8.0.402', // C#
-  72: 'ruby-3.4.9',         // Ruby
-  68: 'php-8.3.12',         // PHP
-  64: 'lua-5.4.7',          // Lua
-  81: 'scala-3.5.1',        // Scala
-  61: 'ghc-9.10.1',         // Haskell
-  82: 'sqlite-3.46.1',      // SQLite
-  46: 'bash',               // Bash
-  83: 'swift-6.0.1',        // Swift
-  85: 'perl-5.40.0',        // Perl
+  71: 'cpython-3.13.18',     // Python
+  63: 'nodejs-20.17.0',      // JavaScript
+  80: 'typescript-5.6.2',    // TypeScript
+  62: 'openjdk-jdk-21+35',   // Java
+  54: 'gcc-13.2.0',          // C++
+  55: 'gcc-13.2.0-c',        // C
+  60: 'go-1.23.12',          // Go
+  73: 'rust-1.82.0',         // Rust
+  56: 'dotnetcore-8.0.402',  // C#
+  72: 'ruby-3.4.9',          // Ruby
+  68: 'php-8.3.12',          // PHP
+  64: 'lua-5.4.7',           // Lua
+  81: 'scala-3.5.1',         // Scala
+  61: 'ghc-9.10.1',          // Haskell
+  82: 'sqlite-3.46.1',       // SQLite
+  46: 'bash',                // Bash
+  83: 'swift-6.0.1',         // Swift
+  85: 'perl-5.40.0',         // Perl
+};
+
+const WANDBOX_LANGUAGE_NAMES = {
+  71: 'Python',
+  63: 'JavaScript',
+  80: 'TypeScript',
+  62: 'Java',
+  54: 'C++',
+  55: 'C',
+  60: 'Go',
+  73: 'Rust',
+  56: 'C#',
+  72: 'Ruby',
+  68: 'PHP',
+  64: 'Lua',
+  81: 'Scala',
+  61: 'Haskell',
+  82: 'SQL',
+  46: 'Bash script',
+  83: 'Swift',
+  85: 'Perl',
 };
 
 const COMPILER_OPTIONS = {
   'gcc-13.2.0': '-std=c++17',
   'gcc-13.2.0-c': '-std=c11',
 };
+
+let wandboxCompilerCache = { expiresAt: 0, list: null };
+
+async function resolveWandboxCompiler(languageId, currentCompiler) {
+  const now = Date.now();
+  if (!wandboxCompilerCache.list || now >= wandboxCompilerCache.expiresAt) {
+    const { data } = await axios.get(WANDBOX_LIST_API, { timeout: 10000 });
+    wandboxCompilerCache = {
+      list: Array.isArray(data) ? data : [],
+      expiresAt: now + 60 * 60 * 1000,
+    };
+  }
+  const targetLang = WANDBOX_LANGUAGE_NAMES[languageId];
+  const prefix = currentCompiler.split('-')[0];
+  const candidates = wandboxCompilerCache.list.filter(
+    (c) =>
+      c.language === targetLang &&
+      !c.name.includes('head') &&
+      c.name.startsWith(prefix)
+  );
+  if (candidates.length > 0) return candidates[0].name;
+  const fallback = wandboxCompilerCache.list.find(
+    (c) => c.language === targetLang && !c.name.includes('head')
+  );
+  return fallback?.name || currentCompiler;
+}
 
 const MAX_OUTPUT_LENGTH = 100000;
 const SUPPORTED_LANGUAGE_IDS = new Set(Object.keys(WANDBOX_COMPILERS).map(Number));
@@ -102,31 +150,55 @@ async function executeCode(sourceCode, languageId, stdin = '') {
   }
 
   // 2. Fallback to Wandbox if Judge0 is unreachable
-  const compiler = WANDBOX_COMPILERS[languageId];
+  let compiler = WANDBOX_COMPILERS[languageId];
   try {
     let finalSourceCode = sourceCode;
     if (compiler === 'sqlite-3.46.1' && !finalSourceCode.includes('.mode')) {
       finalSourceCode = '.mode box\n' + finalSourceCode;
     }
 
-    const body = {
-      compiler: compiler,
-      code: finalSourceCode,
-      stdin: stdin || '',
-      save: false,
+    const runWandbox = async (compilerName) => {
+      const body = {
+        compiler: compilerName,
+        code: finalSourceCode,
+        stdin: stdin || '',
+        save: false,
+      };
+      if (COMPILER_OPTIONS[compilerName]) {
+        body.compiler_option_raw = COMPILER_OPTIONS[compilerName];
+      }
+      return axios.post(WANDBOX_API, body, { timeout: 15000 });
     };
 
-    if (COMPILER_OPTIONS[compiler]) {
-      body.compiler_option_raw = COMPILER_OPTIONS[compiler];
+    let response;
+    try {
+      response = await runWandbox(compiler);
+    } catch (firstErr) {
+      const errBody = String(firstErr.response?.data || '');
+      if (errBody.includes('Unknown compiler')) {
+        const resolved = await resolveWandboxCompiler(Number(languageId), compiler);
+        if (resolved && resolved !== compiler) {
+          console.warn(`[Execution] Wandbox compiler "${compiler}" missing; retrying with "${resolved}".`);
+          compiler = resolved;
+          WANDBOX_COMPILERS[languageId] = resolved;
+          response = await runWandbox(compiler);
+        } else {
+          throw firstErr;
+        }
+      } else {
+        throw firstErr;
+      }
     }
 
-    const { data } = await axios.post(WANDBOX_API, body, { timeout: 15000 });
+    const { data } = response;
 
     const isWandboxRuntimeFailure =
       data.status === '126' || (data.compiler_error || '').includes('OCI runtime error');
 
     if (isWandboxRuntimeFailure) {
-      throw new Error('Remote execution engine is currently undergoing maintenance. Please retry in a few moments.');
+      const err = new Error('Remote execution engine is currently undergoing maintenance. Please retry in a few moments.');
+      err.status = 502;
+      throw err;
     }
 
     const stdout = (data.program_output || '').slice(0, MAX_OUTPUT_LENGTH);
@@ -157,7 +229,9 @@ async function executeCode(sourceCode, languageId, stdin = '') {
       memory: null,
     };
   } catch (err) {
-    throw new Error(`Code execution failed: ${err.message}`);
+    const wrapped = new Error(`Code execution failed: ${err.message}`);
+    wrapped.status = err.status || 502;
+    throw wrapped;
   }
 }
 
