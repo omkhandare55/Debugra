@@ -7,10 +7,11 @@ import ParticipantsPanel from './ParticipantsPanel';
  * Handles: participants list panel, role management.
  */
 export default function CollaborationControls({ room, user }) {
-  const { roomData, activeUsers, isHost, isEditor, isReadOnly, leaveRoom } = room;
+  const { roomData, activeUsers, isHost, isEditor, leaveRoom } = room;
 
   const [showParticipants, setShowParticipants] = useState(false);
-  const myRole = roomData?.roles?.[user?.uid] || 'viewer';
+  const myRole =
+    roomData?.roles?.[user?.uid] || (roomData?.createdBy === user?.uid ? 'host' : 'viewer');
 
   return (
     <div

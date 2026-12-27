@@ -1,17 +1,7 @@
 import axios from 'axios';
 import { getSessionApiKey } from './secureApiKeyStore';
 
-const API_URL =
-  import.meta.env.VITE_API_URL ||
-  (import.meta.env.MODE !== 'production' ? 'http://localhost:3001' : '');
-
-if (!import.meta.env.VITE_API_URL && import.meta.env.MODE !== 'production') {
-  console.warn(
-    '[api.js] VITE_API_URL is not set. ' +
-      'Falling back to http://localhost:3001 for development. ' +
-      'Create a .env file and set VITE_API_URL to silence this warning.'
-  );
-}
+const API_URL = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 
 // ─── Axios Instance ────────────────────────────────────────────────────────────
 const api = axios.create({
@@ -48,6 +38,13 @@ api.interceptors.response.use(
       err.retryAfter = retryAfter;
       return Promise.reject(err);
     }
+    if (!error.response && (error.code === 'ERR_NETWORK' || error.message === 'Network Error')) {
+      const err = new Error(
+        'Network error: unable to reach the server. Check your connection, backend status, or allowed origin (CORS) and try again.'
+      );
+      err.code = error.code || 'ERR_NETWORK';
+      return Promise.reject(err);
+    }
     const message =
       error.response?.data?.error ||
       error.response?.data?.message ||
@@ -59,11 +56,15 @@ api.interceptors.response.use(
 
 // ─── Code Execution ────────────────────────────────────────────────────────────
 export const executeCode = async (sourceCode, languageId, stdin = '') => {
-  const { data } = await api.post('/api/execute', {
-    source_code: sourceCode,
-    language_id: languageId,
-    stdin,
-  });
+  const { data } = await api.post(
+    '/api/execute',
+    {
+      source_code: sourceCode,
+      language_id: languageId,
+      stdin,
+    },
+    { timeout: 45000 }
+  );
   return data;
 };
 
@@ -98,8 +99,8 @@ export const aiVisualizeExecution = async (code, language, input = '', model = '
   return data;
 };
 
-export const aiAnalyzeComplexity = async (code, language) => {
-  const { data } = await api.post('/api/ai/analyze-complexity', { code, language });
+export const aiAnalyzeComplexity = async (code, language, model = '') => {
+  const { data } = await api.post('/api/ai/analyze-complexity', { code, language, model });
   return data;
 };
 

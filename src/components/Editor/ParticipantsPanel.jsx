@@ -4,9 +4,9 @@ import toast from 'react-hot-toast';
 import { User, Shield, Eye, Edit2 } from 'lucide-react';
 
 export default function ParticipantsPanel({ room, user, onClose }) {
-  const { roomId, roomData, activeUsers } = room;
+  const { roomId, roomData, activeUsers, socket } = room;
   const roles = roomData?.roles || {};
-  const myRole = roles[user?.uid] || 'viewer';
+  const myRole = roles[user?.uid] || (roomData?.createdBy === user?.uid ? 'host' : 'viewer');
   const isHost = myRole === 'host';
 
   const handleRoleChange = async (targetUid, newRole) => {
@@ -15,8 +15,12 @@ export default function ParticipantsPanel({ room, user, onClose }) {
       await updateDoc(doc(db, 'rooms', roomId), {
         [`roles.${targetUid}`]: newRole,
       });
+      socket?.emit('roles-update', {
+        roomId,
+        roles: { ...roles, [targetUid]: newRole },
+      });
       toast.success(`Role updated to ${newRole}`);
-    } catch (e) {
+    } catch {
       toast.error('Failed to update role');
     }
   };

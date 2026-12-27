@@ -185,6 +185,16 @@ router.post('/create', requireFirebaseAuth, async (req, res) => {
     return res.status(503).json({ error: 'Room database is not configured.' });
   }
 
+  if (code !== undefined && code !== null && typeof code !== 'string') {
+    return res.status(400).json({ error: 'code must be a string.' });
+  }
+  const MAX_ROOM_CODE_BYTES = 500000;
+  if (typeof code === 'string' && Buffer.byteLength(code, 'utf8') > MAX_ROOM_CODE_BYTES) {
+    return res.status(413).json({
+      error: `code exceeds maximum size of ${MAX_ROOM_CODE_BYTES} bytes.`,
+    });
+  }
+
   const createdBy = req.firebaseUser.uid;
 
   try {
@@ -195,7 +205,7 @@ router.post('/create', requireFirebaseAuth, async (req, res) => {
       createdBy,
       isPrivate: Boolean(isPrivate),
       passwordProtected: Boolean(passwordProtected),
-      code: typeof code === 'string' ? code.slice(0, 100000) : '',
+      code: code || '',
       language: typeof language === 'string' ? language.slice(0, 32) : 'python',
       participantIds: [createdBy],
       roles: { [createdBy]: 'host' },

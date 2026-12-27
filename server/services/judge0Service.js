@@ -30,6 +30,18 @@ function getJudge0Config() {
 
 const WANDBOX_API = 'https://wandbox.org/api/compile.json';
 const WANDBOX_LIST_API = 'https://wandbox.org/api/list.json';
+const WANDBOX_HEADERS = {
+  'Content-Type': 'application/json',
+  Accept: 'application/json',
+  'User-Agent': 'Debugra-Server/1.0',
+};
+
+const GODBOLT_API_BASE = 'https://godbolt.org/api/compiler';
+const GODBOLT_HEADERS = {
+  'Content-Type': 'application/json',
+  Accept: 'application/json',
+  'User-Agent': 'Debugra-Server/1.0',
+};
 
 const WANDBOX_COMPILERS = {
   71: 'cpython-3.13.18',     // Python
@@ -50,6 +62,27 @@ const WANDBOX_COMPILERS = {
   46: 'bash',                // Bash
   83: 'swift-6.0.1',         // Swift
   85: 'perl-5.40.0',         // Perl
+};
+
+// Verified working Compiler Explorer executor IDs used as 3rd fallback
+// when Judge0 CE and Wandbox are unreachable or blocked.
+const GODBOLT_COMPILERS = {
+  71: 'python313', // Python
+  63: 'v8113',     // JavaScript (V8)
+  62: 'java2102',  // Java
+  54: 'g132',      // C++
+  55: 'cg132',     // C
+  73: 'r1820',     // Rust
+  72: 'ruby334',   // Ruby
+  64: 'lua547',    // Lua
+  61: 'ghc9102',   // Haskell
+  83: 'swift603',  // Swift
+  85: 'perl5421',  // Perl
+};
+
+const GODBOLT_USER_ARGS = {
+  54: '-std=c++17',
+  55: '-std=c11',
 };
 
 const WANDBOX_LANGUAGE_NAMES = {
@@ -83,7 +116,10 @@ let wandboxCompilerCache = { expiresAt: 0, list: null };
 async function resolveWandboxCompiler(languageId, currentCompiler) {
   const now = Date.now();
   if (!wandboxCompilerCache.list || now >= wandboxCompilerCache.expiresAt) {
-    const { data } = await axios.get(WANDBOX_LIST_API, { timeout: 10000 });
+    const { data } = await axios.get(WANDBOX_LIST_API, {
+      timeout: 5000,
+      headers: WANDBOX_HEADERS,
+    });
     wandboxCompilerCache = {
       list: Array.isArray(data) ? data : [],
       expiresAt: now + 60 * 60 * 1000,
@@ -106,12 +142,92 @@ async function resolveWandboxCompiler(languageId, currentCompiler) {
 
 const MAX_OUTPUT_LENGTH = 100000;
 const SUPPORTED_LANGUAGE_IDS = new Set(Object.keys(WANDBOX_COMPILERS).map(Number));
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
+function formatGodboltStream(lines) {
+  if (!Array.isArray(lines)) return '';
+  return lines
+    .map((line) => (typeof line?.text === 'string' ? line.text : ''))
+    .join('\n')
+    .replace(ANSI_ESCAPE_RE, '')
+    .slice(0, MAX_OUTPUT_LENGTH);
+}
+
+async function executeViaGodbolt(sourceCode, languageId, stdin = '') {
+  const compilerId = GODBOLT_COMPILERS[languageId];
+  if (!compilerId) {
+    throw new Error(`Godbolt fallback is not configured for language ID ${languageId}`);
+  }
+
+  const { data } = await axios.post(
+    `${GODBOLT_API_BASE}/${compilerId}/compile`,
+    {
+      source: sourceCode,
+      options: {
+        userArguments: GODBOLT_USER_ARGS[languageId] || '',
+        executeParameters: {
+          args: [],
+          stdin: stdin || '',
+        },
+        compilerOptions: {
+          executorRequest: true,
+        },
+      },
+    },
+    {
+      timeout: 12000,
+      headers: GODBOLT_HEADERS,
+    }
+  );
+
+  const stdout = formatGodboltStream(data?.stdout);
+  const stderr = formatGodboltStream(data?.stderr);
+  const buildStderr = formatGodboltStream(data?.buildResult?.stderr);
+  const buildFailed =
+    (data?.buildResult?.code !== undefined && data.buildResult.code !== 0) ||
+    data?.didExecute === false;
+
+  if (buildFailed) {
+    const compileOutput = buildStderr || stderr || null;
+    return {
+      stdout: stdout || null,
+      stderr: compileOutput,
+      compile_output: compileOutput,
+      status: { id: 6, description: 'Compilation Error' },
+      time: null,
+      memory: null,
+    };
+  }
+
+  const isSuccess = data?.code === 0;
+  return {
+    stdout: stdout || null,
+    stderr: stderr || null,
+    compile_output: null,
+    status: isSuccess
+      ? { id: 3, description: 'Accepted' }
+      : { id: 11, description: 'Runtime Error' },
+    time: data?.execTime != null ? String(data.execTime / 1000) : null,
+    memory: null,
+  };
+}
+
+function createUnavailableError(detail) {
+  const wrapped = new Error(
+    'Code execution services are temporarily unavailable. Please retry in a moment.'
+  );
+  wrapped.status = 502;
+  wrapped.expose = true;
+  if (detail) wrapped.cause = detail;
+  return wrapped;
+}
 
 /**
- * Executes code using Judge0 CE with fallback to Wandbox.
+ * Executes code using Judge0 CE with fallbacks to Wandbox and Godbolt.
  */
 async function executeCode(sourceCode, languageId, stdin = '') {
-  if (!SUPPORTED_LANGUAGE_IDS.has(Number(languageId))) {
+  const parsedLangId = Number(languageId);
+  if (!SUPPORTED_LANGUAGE_IDS.has(parsedLangId)) {
     throw new Error(`Language ID ${languageId} is not supported. Try Python, JS, C++, Java, etc.`);
   }
 
@@ -122,11 +238,11 @@ async function executeCode(sourceCode, languageId, stdin = '') {
       judge0Config.url,
       {
         source_code: sourceCode,
-        language_id: Number(languageId),
+        language_id: parsedLangId,
         stdin: stdin || '',
       },
       {
-        timeout: 15000,
+        timeout: 8000,
         headers: judge0Config.headers,
       }
     );
@@ -135,7 +251,7 @@ async function executeCode(sourceCode, languageId, stdin = '') {
     if (data && data.status && data.status.id !== undefined) {
       const stdout = (data.stdout || '').slice(0, MAX_OUTPUT_LENGTH);
       const stderr = (data.stderr || data.compile_output || data.message || '').slice(0, MAX_OUTPUT_LENGTH);
-      
+
       return {
         stdout: stdout || null,
         stderr: stderr || null,
@@ -150,7 +266,8 @@ async function executeCode(sourceCode, languageId, stdin = '') {
   }
 
   // 2. Fallback to Wandbox if Judge0 is unreachable
-  let compiler = WANDBOX_COMPILERS[languageId];
+  let compiler = WANDBOX_COMPILERS[parsedLangId];
+  let lastError = null;
   try {
     let finalSourceCode = sourceCode;
     if (compiler === 'sqlite-3.46.1' && !finalSourceCode.includes('.mode')) {
@@ -167,7 +284,10 @@ async function executeCode(sourceCode, languageId, stdin = '') {
       if (COMPILER_OPTIONS[compilerName]) {
         body.compiler_option_raw = COMPILER_OPTIONS[compilerName];
       }
-      return axios.post(WANDBOX_API, body, { timeout: 15000 });
+      return axios.post(WANDBOX_API, body, {
+        timeout: 10000,
+        headers: WANDBOX_HEADERS,
+      });
     };
 
     let response;
@@ -176,11 +296,11 @@ async function executeCode(sourceCode, languageId, stdin = '') {
     } catch (firstErr) {
       const errBody = String(firstErr.response?.data || '');
       if (errBody.includes('Unknown compiler')) {
-        const resolved = await resolveWandboxCompiler(Number(languageId), compiler);
+        const resolved = await resolveWandboxCompiler(parsedLangId, compiler);
         if (resolved && resolved !== compiler) {
           console.warn(`[Execution] Wandbox compiler "${compiler}" missing; retrying with "${resolved}".`);
           compiler = resolved;
-          WANDBOX_COMPILERS[languageId] = resolved;
+          WANDBOX_COMPILERS[parsedLangId] = resolved;
           response = await runWandbox(compiler);
         } else {
           throw firstErr;
@@ -196,9 +316,7 @@ async function executeCode(sourceCode, languageId, stdin = '') {
       data.status === '126' || (data.compiler_error || '').includes('OCI runtime error');
 
     if (isWandboxRuntimeFailure) {
-      const err = new Error('Remote execution engine is currently undergoing maintenance. Please retry in a few moments.');
-      err.status = 502;
-      throw err;
+      throw new Error('Wandbox OCI runtime failure');
     }
 
     const stdout = (data.program_output || '').slice(0, MAX_OUTPUT_LENGTH);
@@ -228,11 +346,22 @@ async function executeCode(sourceCode, languageId, stdin = '') {
       time: null,
       memory: null,
     };
-  } catch (err) {
-    const wrapped = new Error(`Code execution failed: ${err.message}`);
-    wrapped.status = err.status || 502;
-    throw wrapped;
+  } catch (wandboxErr) {
+    lastError = wandboxErr;
+    console.warn(`[Execution] Wandbox call failed (${wandboxErr.message}). Falling back to Godbolt...`);
   }
+
+  // 3. Fallback to Godbolt (Compiler Explorer) when both Judge0 CE and Wandbox fail
+  if (GODBOLT_COMPILERS[parsedLangId]) {
+    try {
+      return await executeViaGodbolt(sourceCode, parsedLangId, stdin);
+    } catch (godboltErr) {
+      lastError = godboltErr;
+      console.warn(`[Execution] Godbolt fallback failed (${godboltErr.message}).`);
+    }
+  }
+
+  throw createUnavailableError(lastError);
 }
 
-module.exports = { executeCode, SUPPORTED_LANGUAGE_IDS };
+module.exports = { executeCode, SUPPORTED_LANGUAGE_IDS, GODBOLT_COMPILERS };

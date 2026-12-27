@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { collection, getDocs, query, orderBy, deleteDoc, doc, updateDoc } from 'firebase/firestore';
 import { db } from '../../services/firebase';
 import toast from 'react-hot-toast';
@@ -6,9 +6,14 @@ import toast from 'react-hot-toast';
 export default function HistoryPanel({ user, onLoadCode, onClose }) {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
+  const renameSubmittingRef = useRef(false);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setHistory([]);
+      setLoading(false);
+      return;
+    }
     loadHistory();
   }, [user]);
 
@@ -18,7 +23,7 @@ export default function HistoryPanel({ user, onLoadCode, onClose }) {
       const q = query(collection(db, 'users', user.uid, 'savedCode'), orderBy('createdAt', 'desc'));
       const snap = await getDocs(q);
       setHistory(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-    } catch (err) {
+    } catch {
       toast.error('Failed to load history');
     }
     setLoading(false);
@@ -38,26 +43,33 @@ export default function HistoryPanel({ user, onLoadCode, onClose }) {
   const [editName, setEditName] = useState('');
 
   const startRename = (id, currentName) => {
+    renameSubmittingRef.current = false;
     setEditingId(id);
     setEditName(currentName || 'untitled');
   };
 
   const handleRenameSubmit = async (id, currentName) => {
-    if (!editName || editName === currentName) {
+    if (renameSubmittingRef.current) return;
+    const trimmed = editName.trim();
+    if (!trimmed || trimmed === currentName) {
       setEditingId(null);
       return;
     }
+    renameSubmittingRef.current = true;
     try {
-      await updateDoc(doc(db, 'users', user.uid, 'savedCode', id), { name: editName });
-      setHistory((prev) => prev.map((h) => (h.id === id ? { ...h, name: editName } : h)));
+      await updateDoc(doc(db, 'users', user.uid, 'savedCode', id), { name: trimmed });
+      setHistory((prev) => prev.map((h) => (h.id === id ? { ...h, name: trimmed } : h)));
       toast.success('Renamed successfully');
     } catch {
       toast.error('Rename failed');
+    } finally {
+      renameSubmittingRef.current = false;
+      setEditingId(null);
     }
-    setEditingId(null);
   };
 
   const handleRenameCancel = () => {
+    renameSubmittingRef.current = false;
     setEditingId(null);
   };
 

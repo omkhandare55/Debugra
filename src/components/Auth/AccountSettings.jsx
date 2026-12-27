@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+import { useState } from 'react';
 import {
   updateProfile,
   updateEmail,
@@ -8,7 +8,7 @@ import {
   EmailAuthProvider,
   signOut,
 } from 'firebase/auth';
-import { doc, setDoc, deleteDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { auth, db } from '../../services/firebase';
 import toast from 'react-hot-toast';
 
@@ -20,11 +20,12 @@ export default function AccountSettings({ onClose, user }) {
   const [loading, setLoading] = useState(false);
 
   const saveProfileToFirestore = async (u) => {
+    const safeName = (u.displayName || displayName || 'Anonymous').trim() || 'Anonymous';
     await setDoc(
       doc(db, 'users', u.uid),
       {
-        displayName: u.displayName || displayName || 'Anonymous',
-        displayNameLower: (u.displayName || displayName || 'Anonymous').toLowerCase(),
+        displayName: safeName,
+        displayNameLower: safeName.toLowerCase(),
         email: u.email,
       },
       { merge: true }
@@ -39,21 +40,26 @@ export default function AccountSettings({ onClose, user }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    const trimmedName = displayName.trim();
+    if (!trimmedName) {
+      toast.error('Display name cannot be empty');
+      return;
+    }
     setLoading(true);
     try {
       // Update display name locally and in profile
-      if (displayName !== user.displayName) {
-        await updateProfile(auth.currentUser, { displayName });
+      if (trimmedName !== user.displayName) {
+        await updateProfile(auth.currentUser, { displayName: trimmedName });
       }
 
       // Update email if changed (requires recent auth)
-      if (email !== user.email) {
+      if (email.trim() && email.trim() !== user.email) {
         try {
-          await updateEmail(auth.currentUser, email);
-        } catch (err) {
+          await updateEmail(auth.currentUser, email.trim());
+        } catch {
           // Try reauth path
           await reauth();
-          await updateEmail(auth.currentUser, email);
+          await updateEmail(auth.currentUser, email.trim());
         }
       }
 

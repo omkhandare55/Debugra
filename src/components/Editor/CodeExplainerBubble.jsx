@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import './CodeExplainerBubble.css';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+const API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 
 const CodeExplainerBubble = ({ selectedCode, language, position, onClose, apiKey }) => {
   const [explanation, setExplanation] = useState(null);

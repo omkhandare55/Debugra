@@ -37,6 +37,7 @@ export function useExecution({
   const [activeOutputTab, setActiveOutputTab] = useState(OUTPUT_TABS.STDOUT);
   const [lastProcessedExecutionId, setLastProcessedExecutionId] = useState(null);
   const [lastProcessedVoteId, setLastProcessedVoteId] = useState(null);
+  const [lastProcessedRejectedVoteId, setLastProcessedRejectedVoteId] = useState(null);
 
   // Helper UUID generator fallback
   const generateUUID = () => {
@@ -122,7 +123,11 @@ export function useExecution({
         return;
       }
       // Start real-time democratic vote
-      await room.startExecutionVote(code, language, stdin);
+      try {
+        await room.startExecutionVote(code, language, stdin);
+      } catch (err) {
+        toast.error(err?.message || 'Failed to start execution vote');
+      }
       return;
     }
 
@@ -186,25 +191,33 @@ export function useExecution({
     ) {
       setLastProcessedVoteId(vote.voteId);
       // Double locks execution atomically using a transaction to avoid duplicate executing threads
-      room.transitionVoteToExecuting(vote.voteId).then((transitioned) => {
-        if (transitioned) {
-          executeVotedCode(vote.voteId);
-        }
-      });
+      room
+        .transitionVoteToExecuting(vote.voteId)
+        .then((transitioned) => {
+          if (transitioned) {
+            executeVotedCode(vote.voteId);
+          } else {
+            setLastProcessedVoteId(null);
+          }
+        })
+        .catch(() => {
+          setLastProcessedVoteId(null);
+        });
     }
   }, [room?.roomId, room?.roomData?.activeVote, user, executeVotedCode, lastProcessedVoteId, room]);
 
-  // Effect: Watch for vote rejections
+  // Effect: Watch for vote rejections (deduplicated per voteId)
   useEffect(() => {
     if (!room?.roomId || !room.roomData?.activeVote || !user) return;
     const vote = room.roomData.activeVote;
-    if (vote.status === 'rejected') {
-      toast.error(`Execution vote rejected by the team.`);
+    if (vote.status === 'rejected' && vote.voteId !== lastProcessedRejectedVoteId) {
+      setLastProcessedRejectedVoteId(vote.voteId);
+      toast.error('Execution vote rejected by the team.');
       if (vote.initiatorUid === user.uid) {
         room.clearVote();
       }
     }
-  }, [room?.roomId, room?.roomData?.activeVote, user, room]);
+  }, [room?.roomId, room?.roomData?.activeVote, user, room, lastProcessedRejectedVoteId]);
 
   // Effect: Sync remote compilation outcomes in real-time
   useEffect(() => {

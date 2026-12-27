@@ -11,7 +11,7 @@ import { useCodeSummarizer } from '../../hooks/useCodeSummarizer';
  *   <CodeSummarizerFAB code={code} language={language} />
  */
 export default function CodeSummarizerFAB({ code, language }) {
-  const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+  const apiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
   const { isOpen, isLoading, result, error, summarize, close } = useCodeSummarizer(apiUrl);
 
   return (

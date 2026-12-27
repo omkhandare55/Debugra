@@ -12,6 +12,18 @@ function getUserRoleInRoom(roomData, uid) {
   return roomData.roles?.[uid] || 'viewer';
 }
 
+async function fetchAuthoritativeRole(roomId, uid, fallbackRole) {
+  if (!firebaseAdmin.db || !roomId || !uid) return fallbackRole;
+  try {
+    const roomSnap = await firebaseAdmin.db.collection('rooms').doc(roomId).get();
+    if (!roomSnap.exists) return fallbackRole;
+    return getUserRoleInRoom(roomSnap.data(), uid);
+  } catch (err) {
+    logger.warn(`[Socket] Failed to refresh role for ${uid} in ${roomId}: ${err.message}`);
+    return fallbackRole;
+  }
+}
+
 function initSocketServer(server, allowedOrigins) {
   const io = new Server(server, {
     cors: {
@@ -52,12 +64,19 @@ function initSocketServer(server, allowedOrigins) {
 
     logger.info(`[Socket] Client connected: ${socket.id}`);
 
+    // Keep cached role fresh when a host broadcasts a role change in-room
+    const syncMemberRole = (roomId, uid, role) => {
+      if (currentRoomId === roomId && currentUser?.uid === uid && role) {
+        currentRole = role;
+      }
+    };
+    socket.data.syncMemberRole = syncMemberRole;
+
     // ─── Join Room ────────────────────────────────────────────────────────────
     socket.on('join-room', async ({ roomId, user, role }) => {
       const resolvedUser = socket.data.user || user;
       if (!roomId || typeof roomId !== 'string' || !resolvedUser?.uid) return;
 
-      // Determine authoritative room state & role from Firestore when available
       let initialCode = '';
       let initialLanguage = 'python';
       let initialStdin = '';
@@ -66,6 +85,9 @@ function initSocketServer(server, allowedOrigins) {
       try {
         if (firebaseAdmin.db) {
           const roomSnap = await firebaseAdmin.db.collection('rooms').doc(roomId).get();
+          // Abort if socket disconnected while waiting for Firestore read
+          if (!socket.connected) return;
+
           if (roomSnap.exists) {
             const data = roomSnap.data();
             const isCreator = data.createdBy === resolvedUser.uid;
@@ -94,6 +116,8 @@ function initSocketServer(server, allowedOrigins) {
           return;
         }
       }
+
+      if (!socket.connected) return;
 
       // Leave previous room if switching
       if (currentRoomId && currentRoomId !== roomId) {
@@ -141,12 +165,18 @@ function initSocketServer(server, allowedOrigins) {
         language: room.language,
         stdin: room.stdin,
         activeUsers: room.activeUsers,
+        role: resolvedRole,
       });
     });
 
-    // ─── Code Updates (editor/host only) ─────────────────────────────────────
-    socket.on('code-update', ({ roomId, code, language }) => {
-      if (!roomId || roomId !== currentRoomId || !activeRooms.has(roomId)) return;
+    // ─── Code Updates (editor/host only; refreshes role from Firestore if denied) ─
+    socket.on('code-update', async ({ roomId, code, language }) => {
+      if (!roomId || roomId !== currentRoomId || !activeRooms.has(roomId) || !currentUser) return;
+
+      if (currentRole === 'viewer' && firebaseAdmin.db) {
+        currentRole = await fetchAuthoritativeRole(roomId, currentUser.uid, currentRole);
+        if (!socket.connected || roomId !== currentRoomId || !activeRooms.has(roomId)) return;
+      }
       if (currentRole === 'viewer') return;
 
       const room = activeRooms.get(roomId);
@@ -156,9 +186,14 @@ function initSocketServer(server, allowedOrigins) {
       socket.to(roomId).emit('code-update', { code: room.code, language: room.language });
     });
 
-    // ─── Stdin Updates (editor/host only) ────────────────────────────────────
-    socket.on('stdin-update', ({ roomId, stdin }) => {
-      if (!roomId || roomId !== currentRoomId || !activeRooms.has(roomId)) return;
+    // ─── Stdin Updates (editor/host only; refreshes role from Firestore if denied) ─
+    socket.on('stdin-update', async ({ roomId, stdin }) => {
+      if (!roomId || roomId !== currentRoomId || !activeRooms.has(roomId) || !currentUser) return;
+
+      if (currentRole === 'viewer' && firebaseAdmin.db) {
+        currentRole = await fetchAuthoritativeRole(roomId, currentUser.uid, currentRole);
+        if (!socket.connected || roomId !== currentRoomId || !activeRooms.has(roomId)) return;
+      }
       if (currentRole === 'viewer') return;
 
       const room = activeRooms.get(roomId);
@@ -186,16 +221,24 @@ function initSocketServer(server, allowedOrigins) {
     });
 
     // ─── Roles / Access Updates (host only) ──────────────────────────────────
-    socket.on('roles-update', ({ roomId, roles }) => {
-      if (!roomId || roomId !== currentRoomId || !activeRooms.has(roomId)) return;
+    socket.on('roles-update', async ({ roomId, roles }) => {
+      if (!roomId || roomId !== currentRoomId || !activeRooms.has(roomId) || !currentUser) return;
+      if (currentRole !== 'host' && firebaseAdmin.db) {
+        currentRole = await fetchAuthoritativeRole(roomId, currentUser.uid, currentRole);
+        if (!socket.connected || roomId !== currentRoomId || !activeRooms.has(roomId)) return;
+      }
       if (currentRole !== 'host') return;
       if (!roles || typeof roles !== 'object') return;
 
       const room = activeRooms.get(roomId);
-      room.activeUsers = room.activeUsers.map((u) => ({
-        ...u,
-        role: roles[u.uid] || u.role,
-      }));
+      room.activeUsers = room.activeUsers.map((u) => {
+        const nextRole = roles[u.uid] || u.role;
+        const targetSocket = io.sockets.sockets.get(u.socketId);
+        if (targetSocket?.data?.syncMemberRole) {
+          targetSocket.data.syncMemberRole(roomId, u.uid, nextRole);
+        }
+        return { ...u, role: nextRole };
+      });
       io.to(roomId).emit('presence-update', room.activeUsers);
       socket.to(roomId).emit('roles-update', { roles });
     });
